@@ -185,28 +185,32 @@ async function tryCdp(params: {
     // scroll to show the target. A box that holds it without clipping it (news.ycombinator.com's td.title) is not in
     // the way; a page locked by html's or body's overflow:hidden is, though the ancestor walk above skips body and html.
     // The answer says which box, and what the caller can do next.
-    const hidden = await findHiddenScrollersCdp(target, tab, port);
+    const hidden = await findHiddenScrollersCdp(target, tab, port, inline);
     const inTheWay = hidden.blocking[0];
     if (inTheWay && !expandHidden) {
-      const page = inTheWay.kind === "page";
+      const lockedPage = inTheWay.kind === "page" && inTheWay.axis !== "x";
+      const part = inTheWay.shown === "part";
+      const where = part ? "only part of the target is shown" : "the target is outside its view";
       return failCode(
         "OverflowHiddenAncestor",
-        page
-          ? `The page cannot scroll ('${inTheWay.box}' has overflow:hidden), and the target is outside the window. A person could not scroll to it either.`
-          : inTheWay.kind === "body"
-            ? `'body' has overflow:hidden and is the box that scrolls this page; it would have to scroll to show the target. A person could not scroll it.`
-            : `'${inTheWay.box}' has overflow:hidden and would have to scroll to show the target. A person could not scroll it.`,
+        lockedPage
+          ? `The page cannot scroll ('${inTheWay.box}' has overflow:hidden), and ${part ? "only part of the target is in the window" : "the target is outside the window"}. A person could not scroll to it either.`
+          : inTheWay.kind === "page"
+            ? `The page cannot scroll sideways ('${inTheWay.box}' has overflow-x:hidden), and ${part ? "only part of the target is in the window" : "the target is off to the side"}. A person could not scroll to it either.`
+            : inTheWay.kind === "body"
+              ? `'body' has overflow:hidden and is the box that scrolls this page; it would have to scroll to show the target (${where}). A person could not scroll it.`
+              : `'${inTheWay.box}' has overflow:hidden and would have to scroll to show the target (${where}). A person could not scroll it.`,
         {
-          suggest: page
+          suggest: lockedPage
             ? [
                 "An open dialog, menu or drawer often locks the page like this: if one is open, close it first, then scroll again",
                 "Pass expandHidden:true to scroll the page anyway (the page's CSS is not changed)",
               ]
             : [
-                `Pass expandHidden:true to scroll inside '${inTheWay.box}' anyway (the page's CSS is not changed)`,
-                "Or use the page's own control that brings it into view (a next or expand button, a tab), then scroll again",
+                "Use the page's own control that brings it into view (a next or expand button, a tab), then scroll again",
+                `Or pass expandHidden:true to scroll inside '${inTheWay.box}' anyway (the page's CSS is not changed)`,
               ],
-          context: { target, expandHidden, box: inTheWay.box, boxKind: inTheWay.kind },
+          context: { target, expandHidden, box: inTheWay.box, boxKind: inTheWay.kind, axis: inTheWay.axis, shown: inTheWay.shown },
         },
       );
     }
@@ -227,7 +231,8 @@ async function tryCdp(params: {
     }
     // A hidden box that already shows all of the target would still be moved by a centring scrollIntoView. Without
     // expandHidden the scroll below asks for 'nearest' instead, which leaves a box alone when it shows the target.
-    const block = !expandHidden && hidden.showing.length > 0 ? "nearest" : inline;
+    // Only a box with room on y: block is the vertical alignment, and inline is 'nearest' already (/code-review).
+    const block = !expandHidden && hidden.showing.some((h) => h.roomY) ? "nearest" : inline;
 
     // Read before anything below scrolls: `scrolled` in the answer compares it with a read after (internal #433).
     const offsetsBefore = await readHolderOffsets(target, tab, port);

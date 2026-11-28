@@ -304,8 +304,8 @@ describe("smart-scroll refuses only a hidden box in the way, and says what to do
     const r = await run();
     expect(r.code).toBe("OverflowHiddenAncestor");
     expect(r.error).toContain("'div#box' has overflow:hidden and would have to scroll");
-    expect(r.suggest[0]).toContain("expandHidden:true to scroll inside 'div#box'");
-    expect(r.suggest[1]).toMatch(/next or expand button/);
+    expect(r.suggest[0]).toMatch(/page's own control.*next or expand button/);
+    expect(r.suggest[1]).toContain("expandHidden:true to scroll inside 'div#box'");
     expect(scrollExpr()).toBe("");
   });
 
@@ -323,10 +323,28 @@ describe("smart-scroll refuses only a hidden box in the way, and says what to do
   });
 
   it("a hidden box that already shows the target makes the scroll ask for 'nearest'", async () => {
-    findHiddenScrollersCdpMock.mockResolvedValue({ blocking: [], showing: [{ box: "td.title", kind: "box" }] });
+    findHiddenScrollersCdpMock.mockResolvedValue({ blocking: [], showing: [{ box: "div#box", kind: "box", roomY: true }] });
     const r = await run();
     expect(r.ok).toBe(true);
     expect(scrollExpr()).toContain(`block: "nearest"`);
+  });
+
+  it("one with room only sideways leaves the vertical alignment as asked", async () => {
+    findHiddenScrollersCdpMock.mockResolvedValue({ blocking: [], showing: [{ box: "body", kind: "page", roomY: false }] });
+    expect((await run()).ok).toBe(true);
+    expect(scrollExpr()).toContain(`block: "center"`);
+  });
+
+  it("a page locked only sideways is not called locked, and no dialog is named", async () => {
+    findHiddenScrollersCdpMock.mockResolvedValue({ blocking: [{ box: "body", kind: "page", axis: "x", shown: "none" }], showing: [] });
+    const r = await run();
+    expect(r.error).toContain("cannot scroll sideways ('body' has overflow-x:hidden)");
+    expect(r.suggest.join(" ")).not.toMatch(/dialog/);
+  });
+
+  it("part of the target shown is said as such", async () => {
+    findHiddenScrollersCdpMock.mockResolvedValue({ blocking: [{ box: "body", kind: "page", axis: "y", shown: "part" }], showing: [] });
+    expect((await run()).error).toContain("only part of the target is in the window");
   });
 
   it("with no hidden box the scroll stays centred", async () => {

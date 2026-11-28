@@ -1986,6 +1986,11 @@ export interface HiddenScroller {
   box: string;
   /** box: an element; body: body as its own scroll box; page: the window, locked by html's or body's overflow. */
   kind: "box" | "body" | "page";
+  /** blocking: the axis it would have to scroll on (y first), and whether part of the target or none is shown. */
+  axis?: "y" | "x";
+  shown?: "part" | "none";
+  /** showing: whether it has room on y, so a vertical scrollIntoView could move it. */
+  roomY?: boolean;
 }
 
 /**
@@ -2004,10 +2009,13 @@ export async function findHiddenScrollersCdp(
   selector: string,
   tabId: string | null = null,
   port = DEFAULT_CDP_PORT,
+  /** The block alignment scrollIntoView will be asked for: where an auto scroller puts the target on y. */
+  align: "start" | "center" | "end" | "nearest" = "center",
 ): Promise<{ blocking: HiddenScroller[]; showing: HiddenScroller[] }> {
   const expr = `
 (function() {
   const sel = ${jsLiteral(selector)};
+  const align = ${jsLiteral(align)};
   const none = { blocking: [], showing: [] };
   if (sel === 'body' || sel === 'html') return none;
   const el = document.querySelector(sel);
@@ -2026,22 +2034,44 @@ export async function findHiddenScrollersCdp(
     const tag = n.tagName.toLowerCase(), id = n.id ? '#' + n.id : '';
     return id ? tag + id : tag + (n.classList.length ? '.' + Array.from(n.classList).slice(0, 2).join('.') : '');
   };
-  const t = rectOf.call(el);
+  // r: where the target can be brought by the auto scrollers already passed on the way up. Each one could bring it to
+  // the nearest place inside its view, so a box or the window above is judged by that place, not by where the target
+  // sits now (/code-review: a target 3000px down an #app{overflow:auto} under a locked page is #app's to show).
+  const t0 = rectOf.call(el);
+  let r = { top: t0.top, bottom: t0.bottom, left: t0.left, right: t0.right };
+  // An auto scroller moves a target not all in its view to where the alignment asks (x is always 'nearest').
+  const clampAxis = function(lo, hi, vlo, vhi, how) {
+    const len = Math.min(hi - lo, vhi - vlo);
+    if (lo >= vlo && hi <= vhi) return [lo, hi];
+    if (how === 'start') return [vlo, vlo + len];
+    if (how === 'end') return [vhi - len, vhi];
+    if (how === 'center') { const m = (vlo + vhi) / 2; return [m - len / 2, m + len / 2]; }
+    return lo < vlo ? [vlo, vlo + len] : [vhi - len, vhi];
+  };
   const out = { blocking: [], showing: [] };
-  // The target is shown by a box when all of it is inside the box's view on each axis that box can scroll.
+  // Per axis the box can scroll: the target is shown when all of it is in the box's view, or it covers the whole view
+  // (a target taller than the window). Part of it shown still needs the box to move (scrollIntoView would).
+  const stateOf = function(lo, hi, vlo, vhi) {
+    if (lo >= vlo - 1 && hi <= vhi + 1) return 'shown';
+    if (lo <= vlo + 1 && hi >= vhi - 1) return 'shown';
+    return Math.min(hi, vhi) - Math.max(lo, vlo) > 0 ? 'part' : 'none';
+  };
   const judge = function(name, kind, room, view) {
     if (!room.y && !room.x) return;
-    const inY = t.top >= view.top - 1 && t.bottom <= view.bottom + 1;
-    const inX = t.left >= view.left - 1 && t.right <= view.right + 1;
-    ((!room.y || inY) && (!room.x || inX) ? out.showing : out.blocking).push({ box: name, kind: kind });
+    const y = room.y ? stateOf(r.top, r.bottom, view.top, view.bottom) : 'shown';
+    const x = room.x ? stateOf(r.left, r.right, view.left, view.right) : 'shown';
+    if (y === 'shown' && x === 'shown') { out.showing.push({ box: name, kind: kind, roomY: room.y }); return; }
+    const axis = y !== 'shown' ? 'y' : 'x';
+    out.blocking.push({ box: name, kind: kind, axis: axis, shown: axis === 'y' ? y : x });
   };
   const boxView = function(n) {
-    const r = rectOf.call(n), top = r.top + cT.call(n), left = r.left + cL.call(n);
+    const b = rectOf.call(n), top = b.top + cT.call(n), left = b.left + cL.call(n);
     return { top: top, bottom: top + cH.call(n), left: left, right: left + cW.call(n) };
   };
   const roomOf = function(n, cs) {
     return { y: cs.overflowY === 'hidden' && sH.call(n) - cH.call(n) > 1, x: cs.overflowX === 'hidden' && sW.call(n) - cW.call(n) > 1 };
   };
+  const scrolls = function(v) { return v === 'auto' || v === 'scroll' || v === 'overlay'; };
   const html = document.documentElement, body = document.body;
   let pinned = false, steps = 0;
   for (let n = el; n && n !== html && n !== body && steps++ < 10000; n = up(n)) {
@@ -2051,6 +2081,12 @@ export async function findHiddenScrollersCdp(
     if (n === el) continue;
     // Per axis: overflow-y:hidden with overflow-x:auto cannot be scrolled up or down by a person either.
     if (cs.overflowY === 'hidden' || cs.overflowX === 'hidden') judge(path(n), 'box', roomOf(n, cs), boxView(n));
+    const sy = scrolls(cs.overflowY) && sH.call(n) - cH.call(n) > 1, sx = scrolls(cs.overflowX) && sW.call(n) - cW.call(n) > 1;
+    if (sy || sx) {
+      const v = boxView(n);
+      if (sy) { const c = clampAxis(r.top, r.bottom, v.top, v.bottom, align); r = { top: c[0], bottom: c[1], left: r.left, right: r.right }; }
+      if (sx) { const c = clampAxis(r.left, r.right, v.left, v.right, 'nearest'); r = { top: r.top, bottom: r.bottom, left: c[0], right: c[1] }; }
+    }
   }
   if (pinned || !body) return out;
   const hs = getComputedStyle(html), bs = getComputedStyle(body), se = document.scrollingElement;
@@ -2059,6 +2095,12 @@ export async function findHiddenScrollersCdp(
   // is not either. In quirks mode body is then not the scrolling element; when it is, it scrolls the window.
   if (!vis(hs) && !vis(bs) && se !== body) {
     if (bs.overflowY === 'hidden' || bs.overflowX === 'hidden') judge('body', 'body', roomOf(body, bs), boxView(body));
+    const sy = scrolls(bs.overflowY) && sH.call(body) - cH.call(body) > 1, sx = scrolls(bs.overflowX) && sW.call(body) - cW.call(body) > 1;
+    if (sy || sx) {
+      const v = boxView(body);
+      if (sy) { const c = clampAxis(r.top, r.bottom, v.top, v.bottom, align); r = { top: c[0], bottom: c[1], left: r.left, right: r.right }; }
+      if (sx) { const c = clampAxis(r.left, r.right, v.left, v.right, 'nearest'); r = { top: r.top, bottom: r.bottom, left: c[0], right: c[1] }; }
+    }
   }
   // The window takes html's overflow, or body's when html's is visible.
   const src = vis(hs) ? bs : hs, lock = function(v) { return v === 'hidden' || v === 'clip'; };
@@ -2069,7 +2111,9 @@ export async function findHiddenScrollersCdp(
   }
   return out;
 })()`;
-  // No catch: a read that fails must not read as "nothing hidden in the way" and let the scroll through.
+  // No catch: a read that fails must not read as "nothing hidden in the way" and scroll on this road. The handler then
+  // tries its next road (UIA, image) when it has a windowTitle: those move the page by wheel, as a person does, and a
+  // locked page does not move for them (win2, #437).
   const r = await evaluateInTab(expr, tabId, port) as { blocking: HiddenScroller[]; showing: HiddenScroller[] } | null;
   if (!r || !Array.isArray(r.blocking) || !Array.isArray(r.showing)) throw new Error("hidden-scroller read returned no answer");
   return r;

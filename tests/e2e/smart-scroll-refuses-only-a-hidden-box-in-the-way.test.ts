@@ -171,6 +171,43 @@ describe.skipIf(!CHROME_AVAILABLE)("smart scroll refuses only a hidden box in th
     expect(w.top).toBeLessThan(w.innerHeight);
   });
 
+  // ── /code-review on the first draft ────────────────────────────────────────────────────────────────────────────
+  it("lets through an app shell whose locked page has a little room (body's default margin), as #app can show it", async () => {
+    await load(`<!doctype html><style>html,body{overflow:hidden;height:100%}#app{height:100%;overflow:auto}</style><div id="app">${F}${T}${F}</div>`);
+    expect((await scroll()).ok).toBe(true);
+    const w = await where();
+    expect(w.top).toBeGreaterThanOrEqual(0);
+    expect(w.top).toBeLessThan(w.innerHeight);
+  });
+
+  it("lets through a target taller than a locked window that fills it", async () => {
+    await load(S("html{overflow:hidden}") + `<section id="t" style="height:2000px;background:#ddd">tall</section>` + F);
+    expect(await scroll()).toMatchObject({ ok: true, scrolled: false });
+  });
+
+  it("refuses a target cut by a locked window's bottom edge, saying part of it is shown", async () => {
+    await load(S("body{overflow:hidden}") + `<div style="height:calc(100vh - 20px)"></div>` + T + F);
+    const r = await scroll();
+    expect(r.code).toBe("OverflowHiddenAncestor");
+    expect(String(r.error)).toContain("only part of the target is in the window");
+    expect((await where()).scrollY).toBe(0);
+  });
+
+  it("keeps the asked centring on a page that hides only sideways overflow", async () => {
+    await load(S("body{overflow-x:hidden}") + `<div style="width:150vw;height:10px"></div>` + F + T + F);
+    expect((await scroll()).ok).toBe(true);
+    const w = await where();
+    expect(Math.abs(w.top + 20 - w.innerHeight / 2)).toBeLessThan(30);
+  });
+
+  it("refuses a target off to the side of a page locked only sideways, without naming a dialog", async () => {
+    await load(S("body{overflow-x:hidden}") + F + `<div style="position:relative;height:40px"><div id="t" style="position:absolute;left:120vw;width:100px;height:40px">side</div></div>` + F);
+    const r = await scroll();
+    expect(r.code).toBe("OverflowHiddenAncestor");
+    expect(String(r.error)).toContain("cannot scroll sideways");
+    expect((r.suggest as string[]).join(" ")).not.toMatch(/dialog/);
+  });
+
   it("does not scroll a locked page to clear a band over the target", async () => {
     await load(S("body{overflow:hidden}#bar{position:fixed;top:0;left:0;right:0;height:60px;background:#333}") + `<div id="bar"></div><div style="height:100px"></div>${T}${F}`);
     // Put the target under the bar: the page cannot be scrolled by a person, so it is moved here by script.
