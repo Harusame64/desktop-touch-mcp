@@ -1804,7 +1804,7 @@ export const STUB_TOOL_CATALOG: StubToolCatalogEntry[] = [
           "maximum": 9007199254740991
         },
         "expandHidden": {
-          "description": "Scroll the target into view even inside overflow:hidden ancestors (refused by default: such content may be hidden on purpose). The page's CSS is not changed.",
+          "description": "Scroll even when an overflow:hidden box, or a page locked by html/body overflow:hidden (an open dialog does this), would have to move to show the target (refused by default: a person cannot scroll it). The page's CSS is not changed.",
           "type": "boolean",
           "default": false
         },

@@ -67,6 +67,7 @@ describe.skipIf(!CHROME_AVAILABLE)("smart scroll refuses only a hidden box in th
     ["a page locked by html{overflow:hidden}", S("html{overflow:hidden}") + F + T + F, "html", /The page cannot scroll \('html'/, /close it first/],
     ["body as the page's own box, html and body hidden (#437's page)", S("html,body{overflow:hidden;height:100%}") + F + T + F, "body", /'body' has overflow:hidden and is the box that scrolls/, /expandHidden:true to scroll inside 'body'/],
     ["body with overflow-y:hidden and overflow-x:auto", S("html,body{height:100%}html{overflow:hidden}body{overflow-y:hidden;overflow-x:auto}") + F + T + F, "body", /'body' has overflow:hidden/, /expandHidden:true/],
+    ["a 300px box with overflow-y:hidden and overflow-x:auto", S("") + `<div id="box" style="height:300px;overflow-y:hidden;overflow-x:auto">${F}${T}</div>`, "div#box", /'div#box' has overflow:hidden and would have to scroll/, /expandHidden:true/],
     ["a 300px hidden box that hides the target", S("") + `<div id="box" style="height:300px;overflow:hidden">${F}${T}</div>`, "div#box", /'div#box' has overflow:hidden and would have to scroll/, /expandHidden:true to scroll inside 'div#box'/],
   ];
   for (const [name, html, box, error, suggest] of refused) {
@@ -153,6 +154,17 @@ describe.skipIf(!CHROME_AVAILABLE)("smart scroll refuses only a hidden box in th
     await load(S("") + F + `<div id="box" style="height:300px;overflow:hidden">${T}${F}</div>` + F);
     const r = await scroll();
     expect(r.ok).toBe(true);
+    const w = await where();
+    expect(w.box).toBe(0);
+    expect(w.top).toBeGreaterThanOrEqual(0);
+    expect(w.top).toBeLessThan(w.innerHeight);
+  });
+
+  it("leaves alone an overflow-y:hidden, overflow-x:auto box that already shows the target", async () => {
+    // The layer step used to set every non-hidden ancestor to the middle of its room, this one too (its x is auto).
+    // The target sits 100px down the box, so the scroll after it could not put the box back at 0.
+    await load(S("") + F + `<div id="box" style="height:300px;overflow-y:hidden;overflow-x:auto"><div style="height:100px"></div>${T}${F}</div>` + F);
+    expect((await scroll()).ok).toBe(true);
     const w = await where();
     expect(w.box).toBe(0);
     expect(w.top).toBeGreaterThanOrEqual(0);
