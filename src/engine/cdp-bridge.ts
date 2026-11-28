@@ -1980,6 +1980,101 @@ export async function getScrollAncestorsCdp(
   }
 }
 
+/** An overflow:hidden box that holds the target and can scroll it (internal #437). */
+export interface HiddenScroller {
+  /** 'div#box', or 'body' / 'html' for the page. */
+  box: string;
+  /** box: an element; body: body as its own scroll box; page: the window, locked by html's or body's overflow. */
+  kind: "box" | "body" | "page";
+}
+
+/**
+ * internal #437 — the overflow:hidden boxes that would have to scroll to show the target (`blocking`), and those that
+ * could scroll but already show all of it (`showing`). A person cannot scroll either kind.
+ *
+ * MEASURED on main a27fbd8e / 50f2e356 (mac, and win2 through the MCP tool): the refusal used to fire on any
+ * overflow:hidden ancestor. Every story title on news.ycombinator.com sits in `td.title {overflow:hidden}`, whose
+ * scrollHeight equals its clientHeight, and was refused while on screen. Meanwhile a page locked by
+ * `html,body{overflow:hidden}` (an open dialog does this) was scrolled with no word, though neither wheel nor PageDown
+ * moved it. So a box counts only when it has room to scroll on a hidden axis, and the window counts when html's or
+ * body's overflow locks it. A box does not count for a target pinned to the window (position:fixed, offsetParent null)
+ * on the way up: scrolling it does not move the target.
+ */
+export async function findHiddenScrollersCdp(
+  selector: string,
+  tabId: string | null = null,
+  port = DEFAULT_CDP_PORT,
+): Promise<{ blocking: HiddenScroller[]; showing: HiddenScroller[] }> {
+  const expr = `
+(function() {
+  const sel = ${jsLiteral(selector)};
+  const none = { blocking: [], showing: [] };
+  if (sel === 'body' || sel === 'html') return none;
+  const el = document.querySelector(sel);
+  if (!el) return none;
+  const get = function(proto, name) { return Object.getOwnPropertyDescriptor(proto, name).get; };
+  const pn = get(Node.prototype, 'parentNode'), host = get(ShadowRoot.prototype, 'host');
+  const sH = get(Element.prototype, 'scrollHeight'), cH = get(Element.prototype, 'clientHeight');
+  const sW = get(Element.prototype, 'scrollWidth'), cW = get(Element.prototype, 'clientWidth');
+  const cT = get(Element.prototype, 'clientTop'), cL = get(Element.prototype, 'clientLeft');
+  const oP = get(HTMLElement.prototype, 'offsetParent'), rectOf = Element.prototype.getBoundingClientRect;
+  const up = function(n) {
+    const p = pn.call(n);
+    return p instanceof ShadowRoot ? host.call(p) : p instanceof Element ? p : null;
+  };
+  const path = function(n) {
+    const tag = n.tagName.toLowerCase(), id = n.id ? '#' + n.id : '';
+    return id ? tag + id : tag + (n.classList.length ? '.' + Array.from(n.classList).slice(0, 2).join('.') : '');
+  };
+  const t = rectOf.call(el);
+  const out = { blocking: [], showing: [] };
+  // The target is shown by a box when all of it is inside the box's view on each axis that box can scroll.
+  const judge = function(name, kind, room, view) {
+    if (!room.y && !room.x) return;
+    const inY = t.top >= view.top - 1 && t.bottom <= view.bottom + 1;
+    const inX = t.left >= view.left - 1 && t.right <= view.right + 1;
+    ((!room.y || inY) && (!room.x || inX) ? out.showing : out.blocking).push({ box: name, kind: kind });
+  };
+  const boxView = function(n) {
+    const r = rectOf.call(n), top = r.top + cT.call(n), left = r.left + cL.call(n);
+    return { top: top, bottom: top + cH.call(n), left: left, right: left + cW.call(n) };
+  };
+  const roomOf = function(n, cs) {
+    return { y: cs.overflowY === 'hidden' && sH.call(n) - cH.call(n) > 1, x: cs.overflowX === 'hidden' && sW.call(n) - cW.call(n) > 1 };
+  };
+  const html = document.documentElement, body = document.body;
+  let pinned = false, steps = 0;
+  for (let n = el; n && n !== html && n !== body && steps++ < 10000; n = up(n)) {
+    const cs = getComputedStyle(n);
+    // Pinned to the window: no box above it carries it (#436 tells the window by offsetParent null).
+    if (cs.position === 'fixed' && n instanceof HTMLElement && oP.call(n) === null) { pinned = true; break; }
+    if (n === el) continue;
+    // Per axis: overflow-y:hidden with overflow-x:auto cannot be scrolled up or down by a person either.
+    if (cs.overflowY === 'hidden' || cs.overflowX === 'hidden') judge(path(n), 'box', roomOf(n, cs), boxView(n));
+  }
+  if (pinned || !body) return out;
+  const hs = getComputedStyle(html), bs = getComputedStyle(body), se = document.scrollingElement;
+  const vis = function(cs) { return cs.overflowX === 'visible' && cs.overflowY === 'visible'; };
+  // body is its own scroll box when html's overflow is not visible (so body's does not go to the window) and body's
+  // is not either. In quirks mode body is then not the scrolling element; when it is, it scrolls the window.
+  if (!vis(hs) && !vis(bs) && se !== body) {
+    if (bs.overflowY === 'hidden' || bs.overflowX === 'hidden') judge('body', 'body', roomOf(body, bs), boxView(body));
+  }
+  // The window takes html's overflow, or body's when html's is visible.
+  const src = vis(hs) ? bs : hs, lock = function(v) { return v === 'hidden' || v === 'clip'; };
+  if (se && (lock(src.overflowY) || lock(src.overflowX))) {
+    judge(vis(hs) ? 'body' : 'html', 'page',
+      { y: lock(src.overflowY) && sH.call(se) - cH.call(se) > 1, x: lock(src.overflowX) && sW.call(se) - cW.call(se) > 1 },
+      { top: 0, bottom: innerHeight, left: 0, right: innerWidth });
+  }
+  return out;
+})()`;
+  // No catch: a read that fails must not read as "nothing hidden in the way" and let the scroll through.
+  const r = await evaluateInTab(expr, tabId, port) as { blocking: HiddenScroller[]; showing: HiddenScroller[] } | null;
+  if (!r || !Array.isArray(r.blocking) || !Array.isArray(r.showing)) throw new Error("hidden-scroller read returned no answer");
+  return r;
+}
+
 /**
  * Set the scrollTop / scrollLeft of the element matching the selector.
  */
@@ -2098,8 +2193,17 @@ export async function clearCoverBandCdp(
     const t = rectOf.call(b).top + b.clientTop;
     return { top: t, bottom: t + b.clientHeight };
   };
+  // A window locked by html's or body's overflow:hidden (an open dialog does this) has no room unless the caller allowed
+  // it: a person cannot scroll it (internal #437).
+  const visAll = function(cs) { return cs.overflowX === 'visible' && cs.overflowY === 'visible'; };
+  const hcs = getComputedStyle(document.documentElement), bcs = document.body ? getComputedStyle(document.body) : hcs;
+  const lockY = (visAll(hcs) ? bcs : hcs).overflowY;
+  const rootLocked = !${allowHidden ? "true" : "false"} && (lockY === 'hidden' || lockY === 'clip');
   // Clearing a top band moves the content down (scroll up), a bottom band the other way.
-  const roomOf = function(b, side) { return side === 'top' ? b.scrollTop : b.scrollHeight - b.clientHeight - b.scrollTop; };
+  const roomOf = function(b, side) {
+    if (b === root && rootLocked) return 0;
+    return side === 'top' ? b.scrollTop : b.scrollHeight - b.clientHeight - b.scrollTop;
+  };
   // A band sits at the top or bottom edge of a box that scrolls the target (the window for a site's bar, a scroller for
   // a bar inside it) and is shorter than half of what that box shows. A popover in the middle of the window, a fixed
   // child of a transformed box, or a full-window veil is not one. Of the boxes it sits at the edge of, the first that
