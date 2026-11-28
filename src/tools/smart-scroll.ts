@@ -28,6 +28,7 @@ import {
 import { captureWindowRawAndHash, getCachedRaw } from "../engine/layer-buffer.js";
 import { getCdpPort } from "../utils/desktop-config.js";
 import { ok } from "./_types.js";
+import { jsLiteral } from "../utils/js-literal.js";
 import type { ToolResult } from "./_types.js";
 import { failWith, failArgs, failCode, getSuggestsForCode } from "./_errors.js";
 import { coercedBooleanWithDefault } from "./_coerce.js";
@@ -107,10 +108,21 @@ function isSelectorLike(target: string): boolean {
  * target in an overflow:clip box, position:fixed outside the window, a transform). Null when the target is not found or
  * the read fails.
  */
+const isRootTarget = (t: string) => t === "body" || t === "html";
+
 async function readHolderOffsets(target: string, tab: string, port: number): Promise<number[] | null> {
+  return (await readHolderState(target, tab, port))?.offsets ?? null;
+}
+
+/**
+ * internal #437 — the same read, with which of those offsets a person could not move: an axis of a box set to
+ * overflow:hidden, and the window's when html's or body's overflow locks it. `names[i]` names the box of offsets[2i],
+ * offsets[2i+1] ('window' for the last pair).
+ */
+async function readHolderState(target: string, tab: string, port: number): Promise<{ offsets: number[]; locked: boolean[]; names: string[] } | null> {
   const expr = `
 (function() {
-  const sel = ${JSON.stringify(target)};
+  const sel = ${jsLiteral(target)};
   const isRoot = sel === 'body' || sel === 'html';
   const el = isRoot ? (document.scrollingElement || document.documentElement) : document.querySelector(sel);
   if (!el) return null;
@@ -121,10 +133,21 @@ async function readHolderOffsets(target: string, tab: string, port: number): Pro
   const pn = get(Node.prototype, 'parentNode'), slot = get(Element.prototype, 'assignedSlot');
   const host = get(ShadowRoot.prototype, 'host');
   const top = get(Element.prototype, 'scrollTop'), left = get(Element.prototype, 'scrollLeft');
-  const out = [];
+  const tag = get(Element.prototype, 'tagName'), idOf = get(Element.prototype, 'id');
+  const offsets = [], locked = [], names = [];
+  const html = document.documentElement, body = document.body;
+  const vis = function(cs) { return cs.overflowX === 'visible' && cs.overflowY === 'visible'; };
+  const hs = getComputedStyle(html), bs = body ? getComputedStyle(body) : hs;
+  const win = vis(hs) ? bs : hs, lock = function(v) { return v === 'hidden' || v === 'clip'; };
   for (let n = el, steps = 0; n && steps < 10000; steps++) {
     if (n instanceof Element) {
-      out.push(top.call(n), left.call(n));
+      const cs = getComputedStyle(n);
+      offsets.push(top.call(n), left.call(n));
+      // html and body hand their overflow to the window (read below), except body as its own scroll box.
+      const own = n !== html && (n !== body || (!vis(hs) && !vis(bs) && document.scrollingElement !== body));
+      locked.push(own && cs.overflowY === 'hidden', own && cs.overflowX === 'hidden');
+      const id = idOf.call(n);
+      names.push(n === body ? 'body' : n === html ? 'html' : tag.call(n).toLowerCase() + (id ? '#' + id : ''));
       n = slot.call(n) || pn.call(n);
     } else if (n instanceof ShadowRoot) {
       n = host.call(n);
@@ -132,15 +155,45 @@ async function readHolderOffsets(target: string, tab: string, port: number): Pro
       n = null;
     }
   }
-  out.push(window.scrollY, window.scrollX);
-  return out;
+  offsets.push(window.scrollY, window.scrollX);
+  locked.push(lock(win.overflowY), lock(win.overflowX));
+  names.push('window');
+  return { offsets: offsets, locked: locked, names: names };
 })()`;
   try {
-    const r = await evaluateInTab(expr, tab, port);
-    return Array.isArray(r) && r.every((v) => typeof v === "number") ? r as number[] : null;
+    const r = await evaluateInTab(expr, tab, port) as { offsets: unknown[]; locked: unknown[]; names: unknown[] } | null;
+    if (!r || !Array.isArray(r.offsets) || !r.offsets.every((v) => typeof v === "number")) return null;
+    if (!Array.isArray(r.locked) || r.locked.length !== r.offsets.length || !Array.isArray(r.names)) return null;
+    return r as { offsets: number[]; locked: boolean[]; names: string[] };
   } catch {
     return null;
   }
+}
+
+/** Put every box that holds the target, and the window, back where `offsets` says (a read of readHolderState). */
+async function putHoldersBack(target: string, offsets: number[], tab: string, port: number): Promise<boolean> {
+  const expr = `
+(function() {
+  const sel = ${jsLiteral(target)}, want = ${jsLiteral(offsets)};
+  const el = document.querySelector(sel);
+  if (!el) return false;
+  const d = function(proto, name) { return Object.getOwnPropertyDescriptor(proto, name); };
+  const pn = d(Node.prototype, 'parentNode').get, slot = d(Element.prototype, 'assignedSlot').get;
+  const host = d(ShadowRoot.prototype, 'host').get;
+  const setTop = d(Element.prototype, 'scrollTop').set, setLeft = d(Element.prototype, 'scrollLeft').set;
+  const chain = [];
+  for (let n = el, steps = 0; n && steps < 10000; steps++) {
+    if (n instanceof Element) { chain.push(n); n = slot.call(n) || pn.call(n); }
+    else if (n instanceof ShadowRoot) n = host.call(n);
+    else n = null;
+  }
+  if (chain.length * 2 + 2 !== want.length) return false;
+  // Inner boxes first, then the window: the read was taken in this order.
+  chain.forEach(function(n, i) { setTop.call(n, want[2 * i]); setLeft.call(n, want[2 * i + 1]); });
+  window.scrollTo({ top: want[want.length - 2], left: want[want.length - 1], behavior: 'instant' });
+  return true;
+})()`;
+  try { return (await evaluateInTab(expr, tab, port)) === true; } catch { return false; }
 }
 
 /**
@@ -185,7 +238,19 @@ async function tryCdp(params: {
     // scroll to show the target. A box that holds it without clipping it (news.ycombinator.com's td.title) is not in
     // the way; a page locked by html's or body's overflow:hidden is, though the ancestor walk above skips body and html.
     // The answer says which box, and what the caller can do next.
-    const hidden = await findHiddenScrollersCdp(target, tab, port, inline);
+    // A read that fails does not let the scroll through unwatched: the net after the scroll reads the same boxes, and
+    // when that read fails too the call is refused here.
+    let hidden: Awaited<ReturnType<typeof findHiddenScrollersCdp>>;
+    try {
+      hidden = await findHiddenScrollersCdp(target, tab, port, inline);
+    } catch (err) {
+      if (await readHolderState(target, tab, port) === null) {
+        return failWith(`Could not read the boxes that hold the target, so whether a hidden one is in the way is unknown: ${String(err)}`,
+          "scroll(action='smart')", { target });
+      }
+      hidden = { blocking: [], showing: [] };
+      warnings.push(`The overflow:hidden check could not be read before the scroll (${String(err)}); the scroll was watched for a hidden box moving instead`);
+    }
     const inTheWay = hidden.blocking[0];
     if (inTheWay && !expandHidden) {
       const lockedPage = inTheWay.kind === "page" && inTheWay.axis !== "x";
@@ -194,7 +259,7 @@ async function tryCdp(params: {
       return failCode(
         "OverflowHiddenAncestor",
         lockedPage
-          ? `The page cannot scroll ('${inTheWay.box}' has overflow:hidden), and ${part ? "only part of the target is in the window" : "the target is outside the window"}. A person could not scroll to it either.`
+          ? `The page cannot scroll ('${inTheWay.box}' has overflow:${inTheWay.value ?? "hidden"}), and ${part ? "only part of the target is in the window" : "the target is outside the window"}. A person could not scroll to it either.`
           : inTheWay.kind === "page"
             ? `The page cannot scroll sideways ('${inTheWay.box}' has overflow-x:hidden), and ${part ? "only part of the target is in the window" : "the target is off to the side"}. A person could not scroll to it either.`
             : inTheWay.kind === "body"
@@ -233,9 +298,14 @@ async function tryCdp(params: {
     // expandHidden the scroll below asks for 'nearest' instead, which leaves a box alone when it shows the target.
     // Only a box with room on y: block is the vertical alignment, and inline is 'nearest' already (/code-review).
     const block = !expandHidden && hidden.showing.some((h) => h.roomY) ? "nearest" : inline;
+    if (block !== inline) {
+      const shower = hidden.showing.find((h) => h.roomY)!;
+      warnings.push(`Aligned 'nearest' instead of '${inline}': '${shower.box}' has overflow:hidden and already shows the target, and a '${inline}' scroll would have moved it`);
+    }
 
     // Read before anything below scrolls: `scrolled` in the answer compares it with a read after (internal #433).
-    const offsetsBefore = await readHolderOffsets(target, tab, port);
+    const stateBefore = await readHolderState(target, tab, port);
+    const offsetsBefore = stateBefore?.offsets ?? null;
 
     // Virtual list
     const virtualAncestors = ancestors.filter(a => a.isVirtualized);
@@ -286,6 +356,41 @@ async function tryCdp(params: {
       };
       if (!svResult.ok) {
         return failWith(svResult.error ?? "scrollIntoView failed", "scroll(action='smart')", { target });
+      }
+    }
+
+    // internal #437 — the net under the check above. That check foresees where the scrolls put the target; this one
+    // reads whether they moved a box a person could not scroll (an axis set to overflow:hidden, a locked window). When
+    // they did without expandHidden, everything is put back and the call is refused like the check would have: the
+    // foresight misses what scrollIntoView decides itself (an auto box's end of room, a slot's boxes in a shadow tree).
+    if (!expandHidden && stateBefore !== null && !isRootTarget(target)) {
+      const mid = await readHolderState(target, tab, port);
+      if (mid !== null && mid.offsets.length === stateBefore.offsets.length) {
+        const movedLocked = stateBefore.offsets.flatMap((v, i) =>
+          stateBefore.locked[i] && Math.abs(v - mid.offsets[i]!) > 0.01 ? [stateBefore.names[Math.floor(i / 2)]!] : []);
+        if (movedLocked.length > 0) {
+          const back = await putHoldersBack(target, stateBefore.offsets, tab, port);
+          const box = movedLocked[0]!;
+          const page = box === "window";
+          return failCode(
+            "OverflowHiddenAncestor",
+            page
+              ? `The page cannot scroll (html or body has overflow:hidden), and the scroll to show the target would have moved it. ${back ? "It was put back." : "It could not be put back."} A person could not scroll to it either.`
+              : `'${box}' has overflow:hidden, and the scroll to show the target would have moved it. ${back ? "It was put back." : "It could not be put back."} A person could not scroll it.`,
+            {
+              suggest: page
+                ? [
+                    "An open dialog, menu or drawer often locks the page like this: if one is open, close it first, then scroll again",
+                    "Pass expandHidden:true to scroll the page anyway (the page's CSS is not changed)",
+                  ]
+                : [
+                    "Use the page's own control that brings it into view (a next or expand button, a tab), then scroll again",
+                    `Or pass expandHidden:true to scroll inside '${box}' anyway (the page's CSS is not changed)`,
+                  ],
+              context: { target, expandHidden, box: page ? "window" : box, boxKind: page ? "page" : "box", putBack: back },
+            },
+          );
+        }
       }
     }
 

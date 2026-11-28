@@ -1989,6 +1989,8 @@ export interface HiddenScroller {
   /** blocking: the axis it would have to scroll on (y first), and whether part of the target or none is shown. */
   axis?: "y" | "x";
   shown?: "part" | "none";
+  /** blocking: the overflow value that stops it ('hidden', or 'clip' for a window locked by clip). */
+  value?: string;
   /** showing: whether it has room on y, so a vertical scrollIntoView could move it. */
   roomY?: boolean;
 }
@@ -2026,13 +2028,19 @@ export async function findHiddenScrollersCdp(
   const sW = get(Element.prototype, 'scrollWidth'), cW = get(Element.prototype, 'clientWidth');
   const cT = get(Element.prototype, 'clientTop'), cL = get(Element.prototype, 'clientLeft');
   const oP = get(HTMLElement.prototype, 'offsetParent'), rectOf = Element.prototype.getBoundingClientRect;
+  // A slotted child is held by its slot's boxes in the shadow tree, not by the host's light-DOM parent (/code-review).
+  const slotOf = get(Element.prototype, 'assignedSlot');
   const up = function(n) {
+    const s = slotOf.call(n);
+    if (s) return s;
     const p = pn.call(n);
     return p instanceof ShadowRoot ? host.call(p) : p instanceof Element ? p : null;
   };
+  // Through the prototypes' getters: a form's control named tagName, id or classList shadows the form's own.
+  const tagOf = get(Element.prototype, 'tagName'), idOf = get(Element.prototype, 'id'), clsOf = get(Element.prototype, 'classList');
   const path = function(n) {
-    const tag = n.tagName.toLowerCase(), id = n.id ? '#' + n.id : '';
-    return id ? tag + id : tag + (n.classList.length ? '.' + Array.from(n.classList).slice(0, 2).join('.') : '');
+    const tag = tagOf.call(n).toLowerCase(), id = idOf.call(n), cls = clsOf.call(n);
+    return id ? tag + '#' + id : tag + (cls.length ? '.' + Array.from(cls).slice(0, 2).join('.') : '');
   };
   // r: where the target can be brought by the auto scrollers already passed on the way up. Each one could bring it to
   // the nearest place inside its view, so a box or the window above is judged by that place, not by where the target
@@ -2062,7 +2070,7 @@ export async function findHiddenScrollersCdp(
     const x = room.x ? stateOf(r.left, r.right, view.left, view.right) : 'shown';
     if (y === 'shown' && x === 'shown') { out.showing.push({ box: name, kind: kind, roomY: room.y }); return; }
     const axis = y !== 'shown' ? 'y' : 'x';
-    out.blocking.push({ box: name, kind: kind, axis: axis, shown: axis === 'y' ? y : x });
+    out.blocking.push({ box: name, kind: kind, axis: axis, shown: axis === 'y' ? y : x, value: kind === 'page' ? pageValue : 'hidden' });
   };
   const boxView = function(n) {
     const b = rectOf.call(n), top = b.top + cT.call(n), left = b.left + cL.call(n);
@@ -2076,17 +2084,19 @@ export async function findHiddenScrollersCdp(
   let pinned = false, steps = 0;
   for (let n = el; n && n !== html && n !== body && steps++ < 10000; n = up(n)) {
     const cs = getComputedStyle(n);
-    // Pinned to the window: no box above it carries it (#436 tells the window by offsetParent null).
-    if (cs.position === 'fixed' && n instanceof HTMLElement && oP.call(n) === null) { pinned = true; break; }
-    if (n === el) continue;
-    // Per axis: overflow-y:hidden with overflow-x:auto cannot be scrolled up or down by a person either.
-    if (cs.overflowY === 'hidden' || cs.overflowX === 'hidden') judge(path(n), 'box', roomOf(n, cs), boxView(n));
-    const sy = scrolls(cs.overflowY) && sH.call(n) - cH.call(n) > 1, sx = scrolls(cs.overflowX) && sW.call(n) - cW.call(n) > 1;
-    if (sy || sx) {
-      const v = boxView(n);
-      if (sy) { const c = clampAxis(r.top, r.bottom, v.top, v.bottom, align); r = { top: c[0], bottom: c[1], left: r.left, right: r.right }; }
-      if (sx) { const c = clampAxis(r.left, r.right, v.left, v.right, 'nearest'); r = { top: r.top, bottom: r.bottom, left: c[0], right: c[1] }; }
+    if (n !== el) {
+      // Per axis: overflow-y:hidden with overflow-x:auto cannot be scrolled up or down by a person either.
+      if (cs.overflowY === 'hidden' || cs.overflowX === 'hidden') judge(path(n), 'box', roomOf(n, cs), boxView(n));
+      const sy = scrolls(cs.overflowY) && sH.call(n) - cH.call(n) > 1, sx = scrolls(cs.overflowX) && sW.call(n) - cW.call(n) > 1;
+      if (sy || sx) {
+        const v = boxView(n);
+        if (sy) { const c = clampAxis(r.top, r.bottom, v.top, v.bottom, align); r = { top: c[0], bottom: c[1], left: r.left, right: r.right }; }
+        if (sx) { const c = clampAxis(r.left, r.right, v.left, v.right, 'nearest'); r = { top: r.top, bottom: r.bottom, left: c[0], right: c[1] }; }
+      }
     }
+    // Pinned to the window: no box above it carries it (#436 tells the window by offsetParent null). The pinned box
+    // itself is judged first: a fixed drawer with overflow:hidden still holds the target (/code-review).
+    if (cs.position === 'fixed' && n instanceof HTMLElement && oP.call(n) === null) { pinned = true; break; }
   }
   if (pinned || !body) return out;
   const hs = getComputedStyle(html), bs = getComputedStyle(body), se = document.scrollingElement;
@@ -2104,7 +2114,9 @@ export async function findHiddenScrollersCdp(
   }
   // The window takes html's overflow, or body's when html's is visible.
   const src = vis(hs) ? bs : hs, lock = function(v) { return v === 'hidden' || v === 'clip'; };
+  let pageValue = null;
   if (se && (lock(src.overflowY) || lock(src.overflowX))) {
+    pageValue = lock(src.overflowY) ? src.overflowY : src.overflowX;
     judge(vis(hs) ? 'body' : 'html', 'page',
       { y: lock(src.overflowY) && sH.call(se) - cH.call(se) > 1, x: lock(src.overflowX) && sW.call(se) - cW.call(se) > 1 },
       { top: 0, bottom: innerHeight, left: 0, right: innerWidth });

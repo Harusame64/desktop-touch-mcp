@@ -208,6 +208,42 @@ describe.skipIf(!CHROME_AVAILABLE)("smart scroll refuses only a hidden box in th
     expect((r.suggest as string[]).join(" ")).not.toMatch(/dialog/);
   });
 
+  // ── /code-review, second pass ──────────────────────────────────────────────────────────────────────────────────
+  it("refuses a fixed drawer with overflow:hidden that hides the target", async () => {
+    await load(S("") + `<div id="box" style="position:fixed;inset:0;overflow:hidden">${F}${T}</div>`);
+    const r = await scroll();
+    expect(r.code).toBe("OverflowHiddenAncestor");
+    expect((r.context as Record<string, unknown>).box).toBe("div#box");
+    expect((await where()).box).toBe(0);
+  });
+
+  it("refuses a slotted target whose slot sits in a hidden box of the shadow tree", async () => {
+    await load(S("") + `<my-list><div style="height:800px"></div>${T}</my-list>`);
+    await evaluateInTab(`(() => { const h = document.querySelector('my-list'); const r = h.attachShadow({ mode: 'open' });
+      r.innerHTML = '<div id="sbox" style="height:200px;overflow:hidden"><slot></slot></div>'; return 1; })()`, null, PORT);
+    const r = await scroll();
+    expect(r.code).toBe("OverflowHiddenAncestor");
+    expect(await evaluateInTab(`document.querySelector('my-list').shadowRoot.querySelector('#sbox').scrollTop`, null, PORT)).toBe(0);
+  });
+
+  it("names a hidden form whose control is called tagName, without throwing", async () => {
+    await load(S("") + F + `<form id="box" style="overflow:hidden"><input name="tagName"><input name="id"><input name="classList">${T}</form>` + F);
+    expect((await scroll()).ok).toBe(true);
+  });
+
+  it("puts everything back and refuses when the scroll moved a hidden box the check did not foresee", async () => {
+    // #box shows only the middle of #a, which is taller than it. Centred in #a the target would fall inside #box's
+    // view, so the check lets it through and asks for 'nearest'; 'nearest' puts it at #a's bottom edge, outside
+    // #box's view, and scrollIntoView scrolls #box as well.
+    await load(S("") + `<div id="box" style="height:300px;overflow:hidden"><div id="a" style="height:600px;overflow:auto">${F}${T}</div><div style="height:600px"></div></div>`);
+    await evaluateInTab(`document.querySelector('#box').scrollTop = 150; 1`, null, PORT);
+    const r = await scroll();
+    expect(r.code).toBe("OverflowHiddenAncestor");
+    expect(String(r.error)).toContain("It was put back");
+    expect((r.context as Record<string, unknown>).putBack).toBe(true);
+    expect(await evaluateInTab(`[document.querySelector('#box').scrollTop, document.querySelector('#a').scrollTop]`, null, PORT)).toEqual([150, 0]);
+  });
+
   it("does not scroll a locked page to clear a band over the target", async () => {
     await load(S("body{overflow:hidden}#bar{position:fixed;top:0;left:0;right:0;height:60px;background:#333}") + `<div id="bar"></div><div style="height:100px"></div>${T}${F}`);
     // Put the target under the bar: the page cannot be scrolled by a person, so it is moved here by script.

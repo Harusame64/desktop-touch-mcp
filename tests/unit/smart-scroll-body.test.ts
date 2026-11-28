@@ -81,6 +81,12 @@ vi.mock("../../src/utils/desktop-config.js", () => ({
 
 const { smartScrollHandler } = await import("../../src/tools/smart-scroll.js");
 
+/** What the page's holder read answers (internal #437): the offsets, which of them a person cannot move, and names. */
+function holderState(offsets: unknown, locked?: boolean[]) {
+  if (!Array.isArray(offsets)) return offsets;
+  return { offsets, locked: locked ?? offsets.map(() => false), names: Array.from({ length: offsets.length / 2 }, (_, i) => i === offsets.length / 2 - 1 ? "window" : `div#h${i}`) };
+}
+
 const baseParams = {
   port: 9222,
   strategy: "cdp" as const,
@@ -108,7 +114,7 @@ describe("smart-scroll target='body' — ADR-018 Phase 3 / §5 R3 fix", () => {
     // finalState, and the offsets read again (internal #433). The band check has its own mock. The mock returns
     // a benign shape for each; these cells assert on the expression *sent*, not on what comes back.
     evaluateInTabMock.mockImplementation((expr: string) => {
-      if (expr.includes("assignedSlot")) return Promise.resolve([0, 0, 0, 0]);
+      if (expr.includes("assignedSlot")) return Promise.resolve(holderState([0, 0, 0, 0]));
       if (expr.includes("scrollIntoView") || expr.includes("scrollingElement")) {
         return Promise.resolve({ ok: true, viewportTop: 0, viewportBottom: 100 });
       }
@@ -187,7 +193,8 @@ describe("smart-scroll answers from where the target ended and what moved — in
   function page(o: { before?: unknown; after?: unknown; final: Record<string, unknown> | null }) {
     const offsets = [o.before === undefined ? [0, 0, 0, 0] : o.before, o.after === undefined ? [0, 0, 0, 0] : o.after];
     evaluateInTabMock.mockImplementation((expr: string) => {
-      if (expr.includes("assignedSlot")) return Promise.resolve(offsets.shift());
+      // before, then after: the net under the hidden check (internal #437) reads between them, and sees "after".
+      if (expr.includes("assignedSlot")) return Promise.resolve(holderState(offsets.length > 1 ? offsets.shift() : offsets[0]));
       if (expr.includes("viewportTop")) return Promise.resolve({ ok: true, viewportTop: 0, viewportBottom: 10 });
       if (expr.includes("clipCheck")) return Promise.resolve(o.final);
       return Promise.resolve(undefined);
@@ -275,7 +282,7 @@ describe("smart-scroll refuses only a hidden box in the way, and says what to do
     sent.length = 0;
     evaluateInTabMock.mockReset().mockImplementation((expr: string) => {
       sent.push(expr);
-      if (expr.includes("assignedSlot")) return Promise.resolve([0, 0, 0, 0]);
+      if (expr.includes("assignedSlot")) return Promise.resolve(holderState([0, 0, 0, 0]));
       if (expr.includes("viewportTop")) return Promise.resolve({ ok: true, viewportTop: 0, viewportBottom: 10 });
       if (expr.includes("clipCheck")) return Promise.resolve({ viewportPosition: "in-view", pageRatio: 0.5, clipped: false, clipCheck: "asked" });
       return Promise.resolve(undefined);
@@ -352,10 +359,47 @@ describe("smart-scroll refuses only a hidden box in the way, and says what to do
     expect(scrollExpr()).toContain(`block: "center"`);
   });
 
-  it("a read that fails is not taken as nothing in the way", async () => {
+  it("a check that fails leaves the scroll watched by the net, and says so", async () => {
     findHiddenScrollersCdpMock.mockRejectedValue(new Error("hidden-scroller read returned no answer"));
     const r = await run();
+    expect(r.ok).toBe(true);
+    expect(r.warnings).toContainEqual(expect.stringContaining("could not be read before the scroll"));
+  });
+
+  it("a check that fails with the holder read failing too is refused before anything scrolls", async () => {
+    findHiddenScrollersCdpMock.mockRejectedValue(new Error("hidden-scroller read returned no answer"));
+    evaluateInTabMock.mockImplementation((expr: string) => { sent.push(expr); return Promise.reject(new Error("gone")); });
+    const r = await run();
     expect(r.ok).toBe(false);
+    expect(String(r.error)).toContain("Could not read the boxes that hold the target");
     expect(scrollExpr()).toBe("");
+  });
+
+  it("the net puts the boxes back and refuses when the scroll moved a locked one", async () => {
+    let reads = 0;
+    evaluateInTabMock.mockImplementation((expr: string) => {
+      sent.push(expr);
+      if (expr.includes("assignedSlot") && expr.includes("setTop")) return Promise.resolve(true);
+      if (expr.includes("assignedSlot")) return Promise.resolve(holderState(reads++ === 0 ? [0, 0, 0, 0] : [120, 0, 0, 0], [true, false, false, false]));
+      if (expr.includes("viewportTop")) return Promise.resolve({ ok: true, viewportTop: 0, viewportBottom: 10 });
+      return Promise.resolve(undefined);
+    });
+    const r = await run();
+    expect(r.code).toBe("OverflowHiddenAncestor");
+    expect(r.error).toContain("'div#h0' has overflow:hidden, and the scroll to show the target would have moved it. It was put back.");
+    expect(r.context).toMatchObject({ box: "div#h0", putBack: true });
+    expect(sent.some((e) => e.includes("setTop") && e.includes("[0,0,0,0]"))).toBe(true);
+  });
+
+  it("the net leaves a locked box alone when expandHidden allowed it", async () => {
+    let reads = 0;
+    evaluateInTabMock.mockImplementation((expr: string) => {
+      sent.push(expr);
+      if (expr.includes("assignedSlot")) return Promise.resolve(holderState(reads++ === 0 ? [0, 0, 0, 0] : [120, 0, 0, 0], [true, false, false, false]));
+      if (expr.includes("viewportTop")) return Promise.resolve({ ok: true, viewportTop: 0, viewportBottom: 10 });
+      if (expr.includes("clipCheck")) return Promise.resolve({ viewportPosition: "in-view", pageRatio: 0.5, clipped: false, clipCheck: "asked" });
+      return Promise.resolve(undefined);
+    });
+    expect((await run({ expandHidden: true })).ok).toBe(true);
   });
 });
