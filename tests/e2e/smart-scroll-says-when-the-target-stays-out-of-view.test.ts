@@ -20,6 +20,7 @@ import { launchChrome, tryFindChrome, type ChromeInstance } from "./helpers/chro
 import { evaluateInTab, disconnectAll } from "../../src/engine/cdp-bridge.js";
 import { smartScrollHandler } from "../../src/tools/smart-scroll.js";
 import { parsePayload } from "./helpers/wait.js";
+import { jsLiteral } from "../../src/utils/js-literal.js";
 
 const PORT = 9253;
 const CHROME_AVAILABLE = tryFindChrome() !== null;
@@ -44,7 +45,7 @@ const TALL = `<!doctype html><title>tall</title><style>html,body{margin:0}</styl
 <div style="height:1500px"></div>`;
 
 async function load(html: string) {
-  await evaluateInTab(`document.open(); document.write(${JSON.stringify(html)}); document.close(); delete document.visibilityState; scrollTo(0, 0); 1`, null, PORT);
+  await evaluateInTab(`document.open(); document.write(${jsLiteral(html)}); document.close(); delete document.visibilityState; scrollTo(0, 0); 1`, null, PORT);
   await evaluateInTab(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))`, null, PORT);
 }
 
@@ -57,7 +58,7 @@ async function scroll(target: string, inline = "center") {
 
 /** The screen truth: how much of the target's box overlaps the window, in px of height and width. */
 async function overlap(target: string): Promise<{ h: number; w: number }> {
-  return await evaluateInTab(`(() => { const b = document.querySelector(${JSON.stringify(target)}).getBoundingClientRect();
+  return await evaluateInTab(`(() => { const b = document.querySelector(${jsLiteral(target)}).getBoundingClientRect();
     return { h: Math.max(0, Math.min(b.bottom, innerHeight) - Math.max(b.top, 0)),
              w: Math.max(0, Math.min(b.right, innerWidth) - Math.max(b.left, 0)) }; })()`, null, PORT) as { h: number; w: number };
 }

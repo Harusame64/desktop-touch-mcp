@@ -16,6 +16,7 @@ import { launchChrome, tryFindChrome, type ChromeInstance } from "./helpers/chro
 import { evaluateInTab, disconnectAll } from "../../src/engine/cdp-bridge.js";
 import { smartScrollHandler } from "../../src/tools/smart-scroll.js";
 import { parsePayload } from "./helpers/wait.js";
+import { jsLiteral } from "../../src/utils/js-literal.js";
 
 const PORT = 9254;
 const CHROME_AVAILABLE = tryFindChrome() !== null;
@@ -78,7 +79,7 @@ const FRACTION = `${head}<style>html{zoom:1.25}</style><div id="bar" style="posi
 <div style="height:1500.4px"></div><div id="t" style="height:40px">target</div>${filler(1500)}`;
 
 async function load(html: string) {
-  await evaluateInTab(`document.open(); document.write(${JSON.stringify(html)}); document.close(); scrollTo(0, 0); 1`, null, PORT);
+  await evaluateInTab(`document.open(); document.write(${jsLiteral(html)}); document.close(); scrollTo(0, 0); 1`, null, PORT);
   await evaluateInTab(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))`, null, PORT);
 }
 
