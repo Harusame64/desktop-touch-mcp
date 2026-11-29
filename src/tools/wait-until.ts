@@ -17,7 +17,6 @@ import { evaluateInTab, portForTab, listTabsLight } from "../engine/cdp-bridge.j
 import { getProcessIdentityByPid } from "../engine/win32.js";
 import { open as fsOpen, stat as fsStat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { StringDecoder } from "node:string_decoder";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // External hooks — set by terminal.ts and browser.ts after they load.
@@ -675,7 +674,7 @@ function probeProcessExited(pid: number, startTimeMs: number, look: LastLook): (
       const code = (e as NodeJS.ErrnoException).code;
       if (code === "ESRCH") return gone;
       // EPERM: it exists and is not ours to signal. Anything else is not an answer about the process.
-      if (code !== "EPERM") throw new Error(`InvalidArgs: target.pid ${pid} cannot be looked up (${String(code ?? e)})`);
+      if (code !== "EPERM") throw new Error(`InvalidArgs: target.pid ${pid} cannot be looked up (${String(code ?? e)})`, { cause: e });
     }
     if (startTimeMs > 0) {
       const now = getProcessIdentityByPid(pid).processStartTimeMs;
