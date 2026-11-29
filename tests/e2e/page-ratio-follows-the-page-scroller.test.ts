@@ -116,6 +116,20 @@ describe.skipIf(!CHROME_AVAILABLE)("pageRatio follows the box that scrolls the p
     expect(await overviewRatio()).toBeCloseTo(await docRatio(), 2);
   });
 
+  it("a window-tall overflow:hidden box that is not body is not the page", async () => {
+    await load(S("") + `<div style="height:100vh;overflow:hidden"><div style="height:100px"></div>${T}${F}</div>`);
+    expect(await overviewRatio()).toBeCloseTo(await docRatio(), 2);
+  });
+
+  it("of two page-sized scrollers the one with more room is the page, not the nearer", async () => {
+    await load(S("html,body{overflow:hidden;height:100%}#app{height:100%;overflow:auto}#list{height:60vh;overflow:auto}") + `<div id="app">${F}<div id="list">${F}${T}</div>${F}</div>`);
+    const r = await smart();
+    expect(r.ok).toBe(true);
+    // Measured against #list it would be near 1.
+    expect(r.pageRatio as number).toBeGreaterThan(0.4);
+    expect(r.pageRatio as number).toBeLessThan(0.6);
+  });
+
   it("an inner list on a page that scrolls is measured against the page, as before", async () => {
     await load(S("#list{height:200px;overflow:auto}") + F + `<div id="list">${F}${T}</div>` + F);
     const r = await smart();
