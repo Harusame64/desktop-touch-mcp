@@ -668,7 +668,7 @@ const SUGGESTS: Record<string, string[]> = {
   ],
   // Public #1067 — `WindowMinimizedError` (`engine/window-minimized.ts`) declares this code.
   WindowMinimized: [
-    "Nothing was captured: the window is minimized, so a capture is only its caption buttons and its controls are not where they would be reported.",
+    "Nothing was captured: the window is minimized, so a capture would be only its caption buttons and its controls are not where they would be reported.",
     "Restore it with {tool:focus_window} (or {tool:window_dock}), then capture it again. Retrying while it stays minimized returns the same.",
     "To read its controls without restoring it, {tool:desktop_discover} still reads UI Automation for apps that keep their tree while minimized (Chrome does).",
   ],

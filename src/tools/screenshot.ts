@@ -1658,7 +1658,7 @@ export function registerScreenshotTools(server: McpServer): void {
         "diffMode requires a prior full-capture baseline (non-diff call or workspace_snapshot) — calling diffMode cold returns a full frame, not a diff. " +
         "mode='background' requires windowTitle or hwnd, and only composes with detail in {'image','meta'} — detail='text'/'som'/'ocr' run only against foreground capture (the dispatcher rejects the conflicting combination). Passing mode='background' is itself the acknowledgement that image pixels are wanted, so confirmImage is NOT required for it (matches the former screenshot_background contract). fullContent=false enables legacy mode (faster but GPU windows may be black). " +
         "detail='ocr' requires windowTitle or hwnd; first call may take ~1s (WinRT cold-start). Without an OCR pack for the language, another installed one reads and hints.warnings says so. " +
-        "A minimized target window is refused with code 'WindowMinimized' on the image, background, text and ocr roads (a capture would be only its caption buttons): restore it first.",
+        "A minimized target window is refused with code 'WindowMinimized' on the image, background, text, ocr and som roads (a capture would be only its caption buttons; a terminal's text is still read): restore it first.",
       examples: [
         "screenshot() → meta orientation of all windows",
         "screenshot({detail:'text', windowTitle:'Notepad'}) → clickable elements with coords",
