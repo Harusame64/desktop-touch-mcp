@@ -139,10 +139,11 @@ Other replies get no `structuredContent`. Claude Code (measured on 2.1.332) pass
 { "capture": { "width": 862, "height": 752, "mimeType": "image/webp", "captureId": "…", "uri": "screenshot://by-ref/…",
   "dotByDot": true, "origin": { "x": 100, "y": 80 }, "scale": 1,
   "window": { "hwnd": "4242", "title": "Ruffle - game.swf", "rect": { "x": 100, "y": 80, "width": 862, "height": 752 } },
-  "captureSource": "printwindow" } }
+  "frameRect": { "x": 100, "y": 80, "width": 862, "height": 752 }, "captureSource": "printwindow" } }
 ```
 
 - `origin` is the coordinates the text gives, and `null` where it gives none. A full-screen dot-by-dot capture (the text says "no origin offset") is the primary monitor, at `(0, 0)`; a capture that is not dot-by-dot has `null`.
+- `frameRect` is the rect the image starts at: the window's rect, or its visible frame for a composition-surface (WGC) capture, which excludes the invisible resize border; `origin` = `frameRect` + the crop. Compare `origin` with `frameRect`, not with `window.rect`.
 - `scale` is `1` for a 1:1 dot-by-dot capture, less than 1 when `dotByDotMaxDimension` downscaled it (screen = origin + image / scale; unrounded in the JSON, rounded to 4 decimal places in the text), and `null` for a capture that is not dot-by-dot.
 - A reply that carries `structuredContent` sends its JSON twice, as text and as `structuredContent`. On Claude Code (as measured) the model sees one of the two; a client that forwards both to its model spends tokens on both.
 

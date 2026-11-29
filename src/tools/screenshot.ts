@@ -1189,6 +1189,9 @@ export const screenshotHandler = async (args: {
           origin: structuredOrigin,
           scale: dotByDot ? (result.scale ?? 1) : null,
           window: { hwnd: String(targetHwnd), title: capturedTitle, rect: windowRegion },
+          // The rect the image starts at: a WGC frame is the window's visible frame, not its rect (win2 on #1076:
+          // origin minus window.rect was not the crop). null when that frame could not be read.
+          frameRect: result.source === "wgc" ? rescueFrame : windowRegion,
           captureSource: result.source,
         },
       });
@@ -1474,6 +1477,8 @@ export const screenshotBgHandler = async ({
               origin: structuredOrigin,
               scale: dotByDot ? (result.scale ?? 1) : null,
               window: { hwnd: String(hwnd), title: foundTitle || effectiveTitle, rect: windowScreenRegion },
+              // The rect the image starts at (a WGC frame is the visible frame); origin = frameRect + the crop.
+              frameRect: frame ?? null,
               captureSource: result.source,
             },
           }),

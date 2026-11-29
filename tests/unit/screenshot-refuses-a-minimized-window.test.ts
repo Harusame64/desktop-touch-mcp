@@ -265,6 +265,24 @@ describe("public #1068 — the capture block on the background and full-screen r
       dotByDot: true, origin: { x: Number(m[1]), y: Number(m[2]) }, scale: 1, window: { hwnd: String(game.hwnd), rect: game.region },
     });
     expect(capBlock(r).origin).toEqual({ x: game.region.x + 40, y: game.region.y + 30 });
+    expect(capBlock(r).frameRect).toEqual(game.region);
+  });
+
+  it("background through WGC: frameRect is the visible frame, so origin minus frameRect is the crop (win2 on #1076)", async () => {
+    wire(false);
+    const visible = { x: game.region.x + 7, y: game.region.y, width: game.region.width - 14, height: game.region.height - 7 };
+    mockVisibleFrame.mockReturnValue(visible);
+    mockCaptureWindowBackground.mockResolvedValue({
+      base64: Buffer.from("img").toString("base64"), mimeType: "image/webp", width: 300, height: 200, source: "wgc",
+    });
+    const r = await screenshotBgHandler({
+      windowTitle: "Ruffle", maxDimension: 768, dotByDot: true, grayscale: false, webpQuality: 60, fullContent: true,
+      region: { x: 20, y: 40, width: 300, height: 200 },
+    }) as { content: Array<{ type: string; text?: string }> };
+    const cap = capBlock(r);
+    expect(cap.frameRect).toEqual(visible);
+    expect(cap.window.rect).toEqual(game.region);
+    expect({ x: cap.origin.x - cap.frameRect.x, y: cap.origin.y - cap.frameRect.y }).toEqual({ x: 20, y: 40 });
   });
 
   it("full screen, dotByDot without a region: the primary monitor's corner (0, 0); with a region, its corner", async () => {
