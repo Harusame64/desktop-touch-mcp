@@ -107,7 +107,6 @@ import * as nutjs from "../../src/engine/nutjs.js";
 import * as cache from "../../src/engine/window-cache.js";
 import * as sensors from "../../src/engine/perception/sensors-win32.js";
 import * as uia from "../../src/engine/uia-bridge.js";
-import * as guard from "../../src/tools/_action-guard.js";
 
 const mockMove = vi.mocked(cursor.moveCursorTo);
 const mockClick = vi.mocked(nutjs.mouse.click);
@@ -494,34 +493,6 @@ describe("codex on #1077: a display capture gets no cached offset", () => {
     const r = reply(await mouseDragHandler({ homing: true, speed: 0, verifyDelivery: false, captureId: id, startX: 10, startY: 20, endX: 100, endY: 50 }));
     expect(r.from).toEqual({ x: 10, y: 20 });
     expect(r.to).toEqual({ x: 100, y: 50 });
-  });
-});
-
-describe("codex on #1077: the auto-guard is given the capture's window by handle", () => {
-  it("mouse_click passes the pinned handle in its coordinate descriptor", async () => {
-    const id = capture();
-    vi.mocked(guard.isAutoGuardEnabled).mockReturnValue(true);
-    vi.mocked(guard.runActionGuard).mockResolvedValue({ block: false, summary: { status: "ok" } } as never);
-    await mouseClickHandler({ ...CLICK, captureId: id, x: 40, y: 60 });
-    expect(vi.mocked(guard.runActionGuard).mock.calls[0]![0].descriptor).toMatchObject({ kind: "coordinate", x: 190, y: 350, hwnd: HWND });
-    vi.mocked(guard.isAutoGuardEnabled).mockReturnValue(false);
-  });
-
-  it("mouse_drag passes it for the start point", async () => {
-    const id = capture();
-    vi.mocked(guard.isAutoGuardEnabled).mockReturnValue(true);
-    vi.mocked(guard.runActionGuard).mockResolvedValue({ block: false, summary: { status: "ok" } } as never);
-    await mouseDragHandler({ homing: true, speed: 0, verifyDelivery: false, captureId: id, startX: 10, startY: 20, endX: 100, endY: 50 });
-    expect(vi.mocked(guard.runActionGuard).mock.calls[0]![0].descriptor).toMatchObject({ kind: "coordinate", hwnd: HWND });
-    vi.mocked(guard.isAutoGuardEnabled).mockReturnValue(false);
-  });
-
-  it("a click without captureId carries no handle", async () => {
-    vi.mocked(guard.isAutoGuardEnabled).mockReturnValue(true);
-    vi.mocked(guard.runActionGuard).mockResolvedValue({ block: false, summary: { status: "ok" } } as never);
-    await mouseClickHandler({ ...CLICK, x: 40, y: 60 });
-    expect(vi.mocked(guard.runActionGuard).mock.calls[0]![0].descriptor).not.toHaveProperty("hwnd");
-    vi.mocked(guard.isAutoGuardEnabled).mockReturnValue(false);
   });
 });
 

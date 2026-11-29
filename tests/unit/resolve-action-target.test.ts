@@ -32,8 +32,6 @@ vi.mock("../../src/engine/win32.js", () => ({
   // an addon without the binding, which leaves the rectangle cases in this file as they were.
   windowFromPoint: mockWindowFromPoint,
   isExcludedWindowHandle: mockIsExcluded,
-  // Public #1070 — the pinned-handle road names the windows it compares.
-  getWindowTitleW: (h: bigint) => (h === 0x500n ? "" : h === 0x600n ? "Cover" : "Popup"),
 }));
 
 vi.mock("../../src/engine/perception/sensors-win32.js", () => ({
@@ -467,52 +465,5 @@ describe("resolveActionTarget — coordinate: the OS hit test names the window (
     expect(r.titleMismatch).toBeUndefined();
     expect(r.warnings.join(" ")).not.toContain("K232");
     expect(r.warnings.join(" ")).not.toContain("4919");
-  });
-});
-
-// ─── Public #1070: a capture-based click, pinned by handle ─────────────────────
-
-describe("resolveActionTarget — coordinate pinned to a capture's window (codex on #1077)", () => {
-  it("an untitled window that takes the point is the target, though the list leaves it out", async () => {
-    mockEnumWindows.mockReturnValue([]);
-    mockFindContainingWindow.mockReturnValue(null);
-    mockWindowFromPoint.mockReturnValue({ hwnd: 0x501n, root: 0x500n });
-    const r = await resolveActionTarget({ kind: "coordinate", x: 10, y: 10, hwnd: 0x500n }, { actionKind: "mouseClick" });
-    expect(r.lens).not.toBeNull();
-    expect(r.candidates).toBe(1);
-    expect(r.lens!.binding.hwnd).toBe(String(0x500n));
-  });
-
-  it("another process's window over the point is refused as a mismatch, not taken as the target", async () => {
-    mockWindowFromPoint.mockReturnValue({ hwnd: 0x600n, root: 0x600n });
-    mockGetWindowProcessId.mockImplementation((h: bigint) => (h === 0x600n ? 2 : 1));
-    // The rectangle fallback would have found the cover; it must not be asked.
-    mockFindContainingWindow.mockReturnValue({ hwnd: 0x600n, title: "Cover", region: { x: 0, y: 0, width: 800, height: 600 }, zOrder: 0, timestamp: Date.now() });
-    const r = await resolveActionTarget({ kind: "coordinate", x: 10, y: 10, hwnd: 0x500n }, { actionKind: "mouseClick" });
-    expect(r.lens).toBeNull();
-    expect(r.titleMismatch).toMatchObject({ resolved: "Cover", kind: "different_window" });
-  });
-
-  it("a popup of the same process is delivered with a warning", async () => {
-    mockWindowFromPoint.mockReturnValue({ hwnd: 0x700n, root: 0x700n });
-    mockGetWindowProcessId.mockReturnValue(1);
-    const r = await resolveActionTarget({ kind: "coordinate", x: 10, y: 10, hwnd: 0x500n }, { actionKind: "mouseClick" });
-    expect(r.lens!.binding.hwnd).toBe(String(0x700n));
-    expect(r.warnings.join(" ")).toContain("a window of the captured window's process");
-  });
-
-  it("an excluded window over the point is refused without being named", async () => {
-    mockWindowFromPoint.mockReturnValue({ hwnd: 0x600n, root: 0x600n });
-    mockIsExcluded.mockReturnValue(true);
-    const r = await resolveActionTarget({ kind: "coordinate", x: 10, y: 10, hwnd: 0x500n }, { actionKind: "mouseClick" });
-    expect(r.lens).toBeNull();
-    expect(r.warnings.join(" ")).not.toContain("Cover");
-  });
-
-  it("without the hit test, the ordinary rectangle road answers", async () => {
-    mockWindowFromPoint.mockReturnValue(undefined);
-    mockFindContainingWindow.mockReturnValue({ hwnd: 0x500n, title: "Form", region: { x: 0, y: 0, width: 800, height: 600 }, zOrder: 0, timestamp: Date.now() });
-    const r = await resolveActionTarget({ kind: "coordinate", x: 10, y: 10, hwnd: 0x500n }, { actionKind: "mouseClick" });
-    expect(r.lens).not.toBeNull();
   });
 });
