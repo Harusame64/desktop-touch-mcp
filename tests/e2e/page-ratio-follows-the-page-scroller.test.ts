@@ -145,6 +145,12 @@ describe.skipIf(!CHROME_AVAILABLE)("pageRatio follows the box that scrolls the p
     expect(await overviewRatio()).toBeCloseTo(CENTRE, 2);
   });
 
+  it("a scroller scaled down to less than half the window is not the page", async () => {
+    // 100vh tall in its own units, a quarter of the window on screen (codex on #1064).
+    await load(S("") + `<div style="height:100px"></div><div style="transform:scale(0.25);transform-origin:0 0;height:25vh"><div style="height:100vh;overflow:auto">${T}${F}${F}</div></div><div style="height:100px"></div>`);
+    expect(await overviewRatio()).toBeCloseTo(await docRatio(), 2);
+  });
+
   it("a named element standing in for document.scrollingElement does not change the page", async () => {
     await load(S("") + `<img name="scrollingElement" width="1" height="1">` + F + T + F);
     expect(await overviewRatio()).toBeCloseTo((3020 + 1) / 6041, 2);

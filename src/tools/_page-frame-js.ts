@@ -40,6 +40,11 @@ export const PAGE_FRAME_JS = `
     const oH = dom && typeof HTMLElement !== 'undefined' ? getter(HTMLElement.prototype, 'offsetHeight') : null;
     // Page-sized: at least half the window's height (the document's when the window reads 0, a collapsed tab).
     const half = ((window.innerHeight || (docEl && read(gCH, docEl, 'clientHeight')) || 0) / 2);
+    // A box's own lengths in window pixels: under a transform:scale, its rect over its layout height.
+    const kOf = function(n) {
+      const lh = oH && n instanceof HTMLElement ? oH.call(n) : 0;
+      return lh > 0 ? rectOf(n).height / lh : 1;
+    };
     const scroller = new Map();
     // Whether n scrolls the page's content on y: page-sized, and auto / scroll / overlay (or hidden, for body).
     const pageSized = function(n) {
@@ -50,18 +55,19 @@ export const PAGE_FRAME_JS = `
         // overflow:hidden counts for body, and for a box the page plainly scrolls by script (scrolled off its top).
         const hidden = oy === 'hidden' && (n === body || read(gST, n, 'scrollTop') > 0);
         const scrolls = oy === 'auto' || oy === 'scroll' || oy === 'overlay' || hidden;
-        ok = scrolls && half > 0 && read(gCH, n, 'clientHeight') >= half;
+        // As rendered (codex on #1064: a scale(.25) box 800px tall in its own units shows 200px).
+        ok = scrolls && half > 0 && read(gCH, n, 'clientHeight') * kOf(n) >= half;
       }
       scroller.set(n, ok);
       return ok;
     };
-    const roomOf = function(n) { return read(gSH, n, 'scrollHeight') - read(gCH, n, 'clientHeight'); };
+    const roomOf = function(n, k) { return (read(gSH, n, 'scrollHeight') - read(gCH, n, 'clientHeight')) * (k || 1); };
     return function(el) {
       let best = null, bestRoom = se ? roomOf(se) : 0;
       for (let n = el, steps = 0; n && steps < 10000; steps++) {
         if (isEl(n)) {
           if (n !== el && n !== docEl && n !== se && pageSized(n)) {
-            const room = roomOf(n);
+            const room = roomOf(n, kOf(n));
             if (room > 1 && room > bestRoom) { best = n; bestRoom = room; }
           }
           n = read(gSlot, n, 'assignedSlot') || read(gPN, n, 'parentNode');
@@ -73,7 +79,7 @@ export const PAGE_FRAME_JS = `
       }
       if (!best) return { top: -(window.scrollY || 0), height: (se && read(gSH, se, 'scrollHeight')) || 1 };
       // In window pixels: under a transform:scale the box's own lengths are scaled by its rect over its layout height.
-      const b = rectOf(best), lh = oH && best instanceof HTMLElement ? oH.call(best) : 0, k = lh > 0 ? b.height / lh : 1;
+      const b = rectOf(best), k = kOf(best);
       return { top: b.top + (read(gCT, best, 'clientTop') - read(gST, best, 'scrollTop')) * k, height: (read(gSH, best, 'scrollHeight') * k) || 1 };
     };
   })();
