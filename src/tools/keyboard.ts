@@ -1047,6 +1047,10 @@ const forceFocusParam = coercedBoolean().optional().describe(
  * of 16.7 / 33.3 / 41.7 / 83.3 ms). People hold a key 116 ms on average, 80-150 (Dhakal et al., CHI 2018, 136M
  * keystrokes). A hold made by SendInput does not auto-repeat (1000 ms gave one WM_KEYDOWN, and Notepad typed one 'a'
  * at 700 ms). So 80 ms is the default: seen every time at 12 fps in the sweep, and a person's shortest keypress.
+ *
+ * The hold is a minimum: setTimeout rounds it up to the Windows timer tick (15.6 ms), so 80 arrived as 85-111 ms,
+ * median 109, and 40 as 62-65, on win2 (internal dev/w1074-check). That stays within a person's range and was seen
+ * every time at 12-60 fps, so it is documented rather than spun to the ms.
  */
 export const PRESS_HOLD_DEFAULT_MS = 80;
 // null and "" mean "not given" (the default), not 0: z.coerce turns them into 0, the old ~15 ms press (/code-review).
@@ -1054,7 +1058,8 @@ const holdMsParam = z.preprocess(
   (v) => (v === null || v === "" ? undefined : v),
   z.coerce.number().int().min(0).max(1000).optional(),
 ).describe(
-  "action='press' in the foreground only: how long the keys stay down, in ms (default 80, about a person's keypress; " +
+  "action='press' in the foreground only: the least time the keys stay down, in ms (default 80, about a person's " +
+  "keypress; the timer tick makes it about 80-110 in practice; " +
   "a game that reads keys once per frame needs at least one frame). 0 releases at once. A longer hold does not " +
   "auto-repeat. The background road sends at once; when holdMs was passed, hints.warnings says it was not applied."
 );
@@ -2893,8 +2898,10 @@ export const keyboardTypeHandler = async ({
     }
 
     let focusLost = undefined;
+    const focusCheck = { checked: false };
     if (trackFocus) {
       const fl = await detectFocusLoss({
+        outcome: focusCheck,
         target: effectiveWindowTitle,
         // ADR-036 — same reason as the leash above: reporting "focus held"
         // because a same-titled sibling is in front is a false negative in a
@@ -2913,6 +2920,10 @@ export const keyboardTypeHandler = async ({
       : "keystroke";
 
     const hints = {
+      // /code-review: a control that takes no text was warned about above; the text did not land.
+      verifyDelivery: focusedType !== null
+        ? { status: "unverifiable" as const, reason: "focus_takes_no_text", channel: "sendinput" as const }
+        : foregroundKeyDelivery(trackFocus, focusLost, focusCheck.checked, "typed_text_not_read_back"),
       ...(warnings.length > 0 ? { warnings } : {}),
       ...(clipboardOutcome ? { clipboard: clipboardPasteHints(clipboardOutcome) } : {}),
       ...(focusedType !== null ? { focusTakesNoText: focusedType } : {}),
@@ -2924,7 +2935,7 @@ export const keyboardTypeHandler = async ({
       method,
       ...(autoClipboardReason && { autoClipboardReason }),
       ...(focusLost && { focusLost }),
-      ...(Object.keys(hints).length > 0 && { hints }),
+      hints,
       ...(perceptionEnv && { _perceptionForPost: perceptionEnv }),
     });
   } catch (err) {
@@ -2966,6 +2977,27 @@ export const keyboardTypeHandler = async ({
     }
   }
 };
+
+/**
+ * Public #1066 — what a foreground keystroke can say about its delivery. It is sent into the window in front (SendInput),
+ * and whether the app consumed it is not observed: a game window (wgpu/winit, Ruffle) answered ok while the key did
+ * nothing, with no hint. So the reply says `focus_only` when the window was seen to keep the focus after the send, as
+ * the matrix doc's definition of `focus_only` ("keyboard FG") has it, and `unverifiable` when the foreground moved,
+ * was not tracked, or could not be compared.
+ */
+function foregroundKeyDelivery(
+  trackFocus: boolean,
+  focusLost: unknown,
+  checked: boolean,
+  heldReason: "key_effect_not_observable" | "typed_text_not_read_back",
+): VerifyDeliveryHint {
+  // Moved, not "lost": a key meant to move the focus (alt+tab, alt+f4) did its job, so this does not mean "retry".
+  if (focusLost) return { status: "unverifiable", reason: "focus_moved_after_send", channel: "sendinput" };
+  if (!trackFocus) return { status: "unverifiable", reason: "focus_not_tracked", channel: "sendinput" };
+  // /code-review: no comparison ran (no target, no titled foreground window): nothing says the focus held.
+  if (!checked) return { status: "unverifiable", reason: "focus_not_checked", channel: "sendinput" };
+  return { status: "focus_only", reason: heldReason, channel: "sendinput" };
+}
 
 export const keyboardPressHandler = async ({
   keys,
@@ -3391,8 +3423,10 @@ export const keyboardPressHandler = async ({
     });
 
     let focusLost = undefined;
+    const focusCheck = { checked: false };
     if (trackFocus) {
       const fl = await detectFocusLoss({
+        outcome: focusCheck,
         target: effectiveWindowTitle,
         // ADR-036 — same reason as the leash above: reporting "focus held"
         // because a same-titled sibling is in front is a false negative in a
@@ -3408,7 +3442,7 @@ export const keyboardPressHandler = async ({
       ok: true,
       pressed: keys,
       ...(focusLost && { focusLost }),
-      ...(warnings.length > 0 && { hints: { warnings } }),
+      hints: { verifyDelivery: foregroundKeyDelivery(trackFocus, focusLost, focusCheck.checked, "key_effect_not_observable"), ...(warnings.length > 0 && { warnings }) },
       ...(perceptionEnv && { _perceptionForPost: perceptionEnv }),
     });
   } catch (err) {
@@ -4024,7 +4058,7 @@ export function registerKeyboardTools(server: McpServer): void {
         purpose: "Send keyboard input to a window: 'type' for text, 'press' for key combos, 'sequence' for atomic multi-step chords.",
         details: "action='type' inserts text (auto-clipboard for non-ASCII, bypassing IME conversion). action='press' sends key combos like 'ctrl+c'/'alt+tab'. action='sequence' runs ordered steps in one keyboard lock — use for Alt+letter, letter mnemonic chains where intermediate tool calls would close the menu. windowTitle or hwnd is REQUIRED (blank/whitespace counts as neither) — the server focuses that window first, and a call with neither stops with DestinationRequired before any key is sent. Use windowTitle:'@active' to aim at the foreground window on purpose; an hwnd naming a titleless window works only while that window is already foreground. DESKTOP_TOUCH_REQUIRE_DESTINATION=0 downgrades the stop to a warning.",
         prefer: "Set lensId for perception guards. Use desktop_act({action:'setValue'}) for UIA ValuePattern text fields.",
-        caveats: "win+r/win+x/win+s/win+l blocked. action='type' does not handle CJK IME composition — use use_clipboard=true or desktop_act({action:'setValue'}); neither lands while an IME composition is pending — commit or cancel it first. hints.clipboard says the backend and if the clipboard was restored. Non-ASCII text (CJK, emoji, diacritics, smart quotes) auto-clipboards, as keystrokes drop it or trigger Chrome accelerators; pass forceKeystrokes:true to disable. Background (PostMessage/WM_CHAR) auto-engages for classic console windows (cmd / PowerShell in conhost); DTM_BG_AUTO=1 enables globally. Windows Terminal: foreground, checked as terminal is (WindowsTerminalTargetUnsafe). Foreground non-terminal type runs a per-chunk leash; user focus-steal mid-stream aborts with FocusLostDuringType + context.typed/remaining; pass abortOnFocusLoss:false to disable. BG type verifies WM_CHAR via UIA TextPattern read-back; mismatch returns BackgroundInputNotDelivered. BG press read-back is scoped to terminal-class + enter/tab/arrow; other combos return verifyDelivery:'unverifiable', failure returns BackgroundKeyNotDelivered. FG press holds keys holdMs (default 80). action='sequence' is FG-only (BG/foreground_flash schema-rejected); emits verifyDelivery:'focus_only'; mid-loop focus theft returns MenuFocusLostMidSequence + context.remaining: Step[]. Win11 FG refusal returns ForegroundRestricted — terminal-class targets auto-engage BG (except a combo with ctrl/shift/alt and type with replaceAll, which go through FG and can return ForegroundRestricted too); non-terminal switch to desktop_act / click_element. Off-desktop target → WindowOnOtherDesktop. Window disabled by its dialog → WindowBlockedByDialog.",
+        caveats: "win+r/win+x/win+s/win+l blocked. action='type' does not handle CJK IME composition — use use_clipboard=true or desktop_act({action:'setValue'}); neither lands while an IME composition is pending — commit or cancel it first. hints.clipboard says the backend and if the clipboard was restored. Non-ASCII text (CJK, emoji, diacritics, smart quotes) auto-clipboards, as keystrokes drop it or trigger Chrome accelerators; pass forceKeystrokes:true to disable. Background (PostMessage/WM_CHAR) auto-engages for classic console windows (cmd / PowerShell in conhost); DTM_BG_AUTO=1 enables globally. Windows Terminal: foreground, checked as terminal is (WindowsTerminalTargetUnsafe). Foreground non-terminal type runs a per-chunk leash; user focus-steal mid-stream aborts with FocusLostDuringType + context.typed/remaining; pass abortOnFocusLoss:false to disable. BG type verifies WM_CHAR via UIA TextPattern read-back; mismatch returns BackgroundInputNotDelivered. BG press read-back is scoped to terminal-class + enter/tab/arrow; other combos return verifyDelivery:'unverifiable', failure returns BackgroundKeyNotDelivered. FG press/type set hints.verifyDelivery.status 'focus_only' (focus held; the key's effect is not read — check games visually) or 'unverifiable'. FG press holds keys holdMs (default 80). action='sequence' is FG-only (BG/foreground_flash schema-rejected); emits verifyDelivery:'focus_only'; mid-loop focus theft returns MenuFocusLostMidSequence + context.remaining: Step[]. Win11 FG refusal returns ForegroundRestricted — terminal-class targets auto-engage BG (except a combo with ctrl/shift/alt and type with replaceAll, which go through FG and can return ForegroundRestricted too); non-terminal switch to desktop_act / click_element. Off-desktop target → WindowOnOtherDesktop. Window disabled by its dialog → WindowBlockedByDialog.",
         examples: [
           "keyboard({action:'type', text:'hello', windowTitle:'Untitled - Notepad'}) → text injected (guarded)",
           "keyboard({action:'type', text:'hello', windowTitle:'@active'}) → typed into the foreground window",

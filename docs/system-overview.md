@@ -303,7 +303,7 @@ screenshot(diffMode=true)                → only the windows that changed (~160
 screenshot(dotByDot=true, windowTitle=X) → 1:1 WebP, no coord conversion
 ```
 
-A minimized target window is refused with `WindowMinimized` on the image, background, `text` and `ocr` roads: a capture of it is only its caption buttons, and its UI Automation tree is the caption buttons or the controls as they were before it was minimized (public #1067). Restore it with `focus_window` (or `window_dock`) first. `desktop_discover` is not refused: it still reads UI Automation for apps that keep their tree while minimized, such as Chrome.
+A minimized target window is refused with `WindowMinimized` on the image, background, `text`, `ocr` and `som` roads (a terminal's `text` is still read through TextPattern): a capture of it would be only its caption buttons, and its UI Automation tree is the caption buttons or the controls as they were before it was minimized (public #1067). Restore it with `focus_window` (or `window_dock`) first. `desktop_discover` is not refused: it still reads UI Automation for apps that keep their tree while minimized, such as Chrome.
 
 #### `screenshot(mode='background')`
 A capture of the window itself rather than of the screen, retained for back-compat and explicit selection. The default `mode='normal'` window-targeted route already uses PrintWindow; when PrintWindow returns no data or an all-black frame it tries the window's composition surface (WGC, for a window visible on the current desktop — not minimised or cloaked) and falls back to a BitBlt of the screen region last, so most callers no longer need this flag. Use it to capture the window itself — its composition surface, or PrintWindow when that is not available or comes back blank — without the BitBlt layer, when the target window is legitimately all-black (terminal / dark editor / video frame).
@@ -436,7 +436,7 @@ keyboard(action='press')(keys="ctrl+shift+s")
 keyboard(action='press')(keys="space", holdMs=400)   # a long press, e.g. a charged jump
 ```
 
-In the foreground the keys stay down 80 ms by default, about a person's keypress (people hold a key 80–150 ms, Dhakal et al., CHI 2018), before they are released. A game that reads key state once per frame needs a hold of about one frame: measured over 20 runs, 80 ms was seen every time at 12 fps (a frame is 83.3 ms), 40 ms at 24 fps. `holdMs` (0–1000) sets it per call; it applies to the foreground road only; when `holdMs` is passed and the background road is taken, `hints.warnings` says the hold was not applied. A hold made this way does not auto-repeat.
+In the foreground the keys stay down at least 80 ms by default (about 80–110 ms in practice: the wait rounds up to the 15.6 ms timer tick), about a person's keypress (people hold a key 80–150 ms, Dhakal et al., CHI 2018), before they are released. A game that reads key state once per frame needs a hold of about one frame: measured over 20 runs, 80 ms was seen every time at 12 fps (a frame is 83.3 ms), 40 ms at 24 fps. `holdMs` (0–1000) sets it per call; it applies to the foreground road only; when `holdMs` is passed and the background road is taken, `hints.warnings` says the hold was not applied. A hold made this way does not auto-repeat.
 
 #### `keyboard(action='sequence')`
 Runs ordered key steps inside a single keyboard lock — use it for Alt+letter / letter-mnemonic chains (e.g. classic menu navigation) where an intermediate tool call between presses would close the menu. The steps execute atomically so the menu state survives across the chord.
