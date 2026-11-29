@@ -918,7 +918,7 @@ Unified scroll dispatcher that handles the cases where `scroll(action='to_elemen
 
 On the CDP path, `scrolled` compares the scroll offsets of the target's boxes and the window before and after; it is `true` with a warning when that cannot be read.
 
-`pageRatio` (0..1): normalised vertical position of the target element on the full page (0 = top, 1 = bottom).
+`pageRatio` (0..1): normalised vertical position of the target element on the full page (0 = top, 1 = bottom). The page is, of the document and the boxes holding the target that scroll on y and show at least half the window's height (an app shell such as `#app{overflow:auto}`; body as its own scroll box, overflow:hidden included), the one with the most room to scroll (internal #437).
 
 **Scroll resolution priority:** `strategy:"auto"` (default) tries CDP → UIA → image in order, falling through on failure or no-op.
 
@@ -936,7 +936,7 @@ scroll(action='smart')({target: 'readme section', windowTitle: 'MyApp', strategy
 scroll(action='smart')({target: '#footer-nav'})  # detects and compensates automatically
 ```
 
-`pageRatio` is also emitted per-element by `browser_overview` (injected JS now computes `(scrollY + rect.top) / scrollHeight`).
+`pageRatio` is also emitted per-element by `browser_overview`, from the element's centre, against the same page (`src/tools/_page-frame-js.ts`).
 
 ---
 

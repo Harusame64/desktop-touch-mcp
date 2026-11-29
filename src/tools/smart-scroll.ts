@@ -28,6 +28,7 @@ import {
 import { captureWindowRawAndHash, getCachedRaw } from "../engine/layer-buffer.js";
 import { getCdpPort } from "../utils/desktop-config.js";
 import { ok } from "./_types.js";
+import { PAGE_FRAME_JS } from "./_page-frame-js.js";
 import type { ToolResult } from "./_types.js";
 import { failWith, failArgs, failCode, getSuggestsForCode } from "./_errors.js";
 import { coercedBooleanWithDefault } from "./_coerce.js";
@@ -361,7 +362,10 @@ async function tryCdp(params: {
     if (!over(r.left, r.right, w)) return r.left + r.right < w ? 'left' : 'right';
     return 'in-view';
   };
-  const ratio = function(r) { return Math.max(0, Math.min(1, (window.scrollY + r.top) / (document.documentElement.scrollHeight || 1))); };
+  // The target's place in the page's content: the document's, or body's / an app shell's when they scroll it (#437).
+  // Read with the rect it goes with: the page can scroll, or the target be replaced, before the observer answers.
+  ${PAGE_FRAME_JS}
+  const ratio = function(r, n) { const f = __pageFrame(n || el); return Math.max(0, Math.min(1, (r.top - f.top) / f.height)); };
   const r = el.getBoundingClientRect();
   const out = { viewportPosition: at(r), pageRatio: ratio(r), clipped: false, clipCheck: 'asked' };
   // Inside the window is not yet on screen: an ancestor (overflow:clip, clip-path, contain:paint, or a box the scroll
@@ -393,7 +397,7 @@ async function tryCdp(params: {
           const fu = unmeasured(fresh);
           const fr = fresh.getBoundingClientRect();
           clearTimeout(timer);
-          res(fu ? none(fu) : { viewportPosition: at(fr, e.rootBounds), pageRatio: ratio(fr), clipped: false, clipCheck: 'replaced' });
+          res(fu ? none(fu) : { viewportPosition: at(fr, e.rootBounds), pageRatio: ratio(fr, fresh), clipped: false, clipCheck: 'replaced' });
           return;
         }
       }
@@ -401,8 +405,8 @@ async function tryCdp(params: {
       const now = u ? null : at(e.boundingClientRect, e.rootBounds);
       const answer = u ? none(u)
         : now !== 'in-view'
-          ? { viewportPosition: now, pageRatio: ratio(e.boundingClientRect), clipped: false, clipCheck: 'moved' }
-          : { viewportPosition: now, pageRatio: ratio(e.boundingClientRect), clipped: !(e.intersectionRatio > 0), clipCheck: 'asked' };
+          ? { viewportPosition: now, pageRatio: ratio(el.getBoundingClientRect()), clipped: false, clipCheck: 'moved' }
+          : { viewportPosition: now, pageRatio: ratio(el.getBoundingClientRect()), clipped: !(e.intersectionRatio > 0), clipCheck: 'asked' };
       clearTimeout(timer); res(answer);
     });
     timer = setTimeout(function() { o.disconnect(); out.clipCheck = 'no-answer'; res(out); }, 500);

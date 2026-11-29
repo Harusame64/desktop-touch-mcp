@@ -108,7 +108,9 @@ describe("smart-scroll target='body' — ADR-018 Phase 3 / §5 R3 fix", () => {
     // finalState, and the offsets read again (internal #433). The band check has its own mock. The mock returns
     // a benign shape for each; these cells assert on the expression *sent*, not on what comes back.
     evaluateInTabMock.mockImplementation((expr: string) => {
-      if (expr.includes("assignedSlot")) return Promise.resolve([0, 0, 0, 0]);
+      if (expr.includes("assignedSlot") && !expr.includes("clipCheck")) return Promise.resolve([0, 0, 0, 0]);
+      // The final read carries the page frame (scrollingElement too, internal #437): it is told by clipCheck.
+      if (expr.includes("clipCheck")) return Promise.resolve({ viewportPosition: "in-view", pageRatio: 0.5 });
       if (expr.includes("scrollIntoView") || expr.includes("scrollingElement")) {
         return Promise.resolve({ ok: true, viewportTop: 0, viewportBottom: 100 });
       }
@@ -187,9 +189,10 @@ describe("smart-scroll answers from where the target ended and what moved — in
   function page(o: { before?: unknown; after?: unknown; final: Record<string, unknown> | null }) {
     const offsets = [o.before === undefined ? [0, 0, 0, 0] : o.before, o.after === undefined ? [0, 0, 0, 0] : o.after];
     evaluateInTabMock.mockImplementation((expr: string) => {
+      // The final read carries the page frame's walk (assignedSlot too, internal #437): it is told by clipCheck.
+      if (expr.includes("clipCheck")) return Promise.resolve(o.final);
       if (expr.includes("assignedSlot")) return Promise.resolve(offsets.shift());
       if (expr.includes("viewportTop")) return Promise.resolve({ ok: true, viewportTop: 0, viewportBottom: 10 });
-      if (expr.includes("clipCheck")) return Promise.resolve(o.final);
       return Promise.resolve(undefined);
     });
   }
@@ -274,7 +277,7 @@ describe("smart-scroll refuses only a hidden box in the way, and says what to do
     sent.length = 0;
     evaluateInTabMock.mockReset().mockImplementation((expr: string) => {
       sent.push(expr);
-      if (expr.includes("assignedSlot")) return Promise.resolve([0, 0, 0, 0]);
+      if (expr.includes("assignedSlot") && !expr.includes("clipCheck")) return Promise.resolve([0, 0, 0, 0]);
       if (expr.includes("viewportTop")) return Promise.resolve({ ok: true, viewportTop: 0, viewportBottom: 10 });
       if (expr.includes("clipCheck")) return Promise.resolve({ viewportPosition: "in-view", pageRatio: 0.5, clipped: false, clipCheck: "asked" });
       return Promise.resolve(undefined);

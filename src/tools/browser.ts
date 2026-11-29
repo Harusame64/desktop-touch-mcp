@@ -55,6 +55,7 @@ import { runActionGuard, isAutoGuardEnabled, validateAndPrepareFix, consumeFix }
 import { prepareBrowserEvalExpression } from "./browser-eval-helpers.js";
 import { ELEMENT_NAME_JS } from "./_element-name-js.js";
 import { SCOPE_ROOTS_JS } from "./_scope-roots-js.js";
+import { PAGE_FRAME_JS } from "./_page-frame-js.js";
 import { jsLiteral } from "../utils/js-literal.js";
 import { SELECT_PICK_JS } from "./_select-pick-js.js";
 import { FILL_KIND_JS } from "./_fill-kind-js.js";
@@ -3768,10 +3769,12 @@ ${ELEMENT_NAME_JS}
     return 'in-view';
   }
 
-  const _docHeight = document.documentElement.scrollHeight || 1;
-  function pageRatio(rect) {
-    const cy = rect.top + rect.height / 2 + window.scrollY;
-    return Math.max(0, Math.min(1, cy / _docHeight));
+  // The element's place in the page's content: the document's, or body's / an app shell's when they scroll it (#437).
+${PAGE_FRAME_JS}
+  function pageRatio(el, rect) {
+    const f = __pageFrame(el);
+    const cy = rect.top + rect.height / 2;
+    return Math.max(0, Math.min(1, (cy - f.top) / f.height));
   }
 
   const out = [];
@@ -3780,7 +3783,7 @@ ${ELEMENT_NAME_JS}
     const rect = el.getBoundingClientRect();
     const vp = inViewportRect(rect);
     if (viewportOnly && !vp) continue;
-    const item = { type: elType(el), text: elText(el), selector: bestSelector(el), inViewport: vp, viewportPosition: viewportPos(rect), pageRatio: pageRatio(rect) };
+    const item = { type: elType(el), text: elText(el), selector: bestSelector(el), inViewport: vp, viewportPosition: viewportPos(rect), pageRatio: pageRatio(el, rect) };
     if (el.tagName === 'A') item.href = el.href;
     const st = elState(el);
     if (st) item.state = st;
