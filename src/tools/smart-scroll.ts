@@ -28,6 +28,7 @@ import {
 import { captureWindowRawAndHash, getCachedRaw } from "../engine/layer-buffer.js";
 import { getCdpPort } from "../utils/desktop-config.js";
 import { ok } from "./_types.js";
+import { PAGE_FRAME_JS } from "./_page-frame-js.js";
 import type { ToolResult } from "./_types.js";
 import { failWith, failArgs, failCode, getSuggestsForCode } from "./_errors.js";
 import { coercedBooleanWithDefault } from "./_coerce.js";
@@ -361,7 +362,10 @@ async function tryCdp(params: {
     if (!over(r.left, r.right, w)) return r.left + r.right < w ? 'left' : 'right';
     return 'in-view';
   };
-  const ratio = function(r) { return Math.max(0, Math.min(1, (window.scrollY + r.top) / (document.documentElement.scrollHeight || 1))); };
+  // The target's place in the page's content: the document's, or body's / an app shell's when they scroll it (#437).
+  ${PAGE_FRAME_JS}
+  const frame = __pageFrame(el);
+  const ratio = function(r) { return Math.max(0, Math.min(1, (r.top - frame.top) / frame.height)); };
   const r = el.getBoundingClientRect();
   const out = { viewportPosition: at(r), pageRatio: ratio(r), clipped: false, clipCheck: 'asked' };
   // Inside the window is not yet on screen: an ancestor (overflow:clip, clip-path, contain:paint, or a box the scroll
