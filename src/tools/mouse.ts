@@ -168,7 +168,25 @@ async function applyHoming(
     const isTarget = (w: { hwnd: bigint; title: string }): boolean => pinnedHwnd !== undefined
       ? w.hwnd === pinnedHwnd
       : w.title.toLowerCase().includes((windowTitle ?? "").toLowerCase());
-    if (!active || !isTarget(active)) {
+    if (pinnedHwnd !== undefined && !windows.some(isTarget)) {
+      // Public #1070 (codex on #1077): a window pinned by handle that the enumeration leaves out — it lists only
+      // titled windows. It is focused by handle and checked against the foreground window itself; the list would
+      // never find it, and the click would go to whatever is in front.
+      if (getForegroundHwnd() !== pinnedHwnd) {
+        const away = await offDesktopTarget({ hwnd: pinnedHwnd, title: windowTitle ?? "", isCloaked: true }, [], undefined);
+        if (away) return { x, y, notes, offDesktop: away };
+        restoreAndFocusWindow(pinnedHwnd, { force: !!force });
+        await new Promise<void>((r) => setTimeout(r, 100));
+        let reached = getForegroundHwnd() === pinnedHwnd;
+        if (!reached && !force) {
+          restoreAndFocusWindow(pinnedHwnd, { force: true });
+          await new Promise<void>((r) => setTimeout(r, 100));
+          reached = getForegroundHwnd() === pinnedHwnd;
+        }
+        updateWindowCache(enumWindowsInZOrder());
+        notes.push(reached ? `brought window ${pinnedHwnd} to front` : "ForceFocusRefused");
+      }
+    } else if (!active || !isTarget(active)) {
       const target = windows.find(isTarget);
       // internal #221: bringing a window on another virtual desktop forward switches the user's
       // desktop. Refused before anything is focused or corrected.

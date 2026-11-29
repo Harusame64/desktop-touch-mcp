@@ -60,6 +60,7 @@ vi.mock("../../src/engine/perception/tab-drag-heuristic.js", () => ({
 
 vi.mock("../../src/engine/uia-bridge.js", () => ({
   getElementBounds: vi.fn(() => ({ found: null, why: "element_not_found", via: "powershell" })),
+  getVirtualDesktopStatus: vi.fn(async (keys: string[]) => Object.fromEntries(keys.map((k) => [k, true]))),
 }));
 
 vi.mock("../../src/engine/nutjs.js", () => ({
@@ -105,6 +106,7 @@ import * as win32 from "../../src/engine/win32.js";
 import * as nutjs from "../../src/engine/nutjs.js";
 import * as cache from "../../src/engine/window-cache.js";
 import * as sensors from "../../src/engine/perception/sensors-win32.js";
+import * as uia from "../../src/engine/uia-bridge.js";
 
 const mockMove = vi.mocked(cursor.moveCursorTo);
 const mockClick = vi.mocked(nutjs.mouse.click);
@@ -115,6 +117,7 @@ const mockTitle = vi.mocked(win32.getWindowTitleW);
 const mockGone = vi.mocked(win32.isWindowGone);
 const mockIdent = vi.mocked(sensors.buildWindowIdentity);
 const mockRender = vi.mocked(win32.getWindowRenderState);
+const mockFg = vi.mocked(win32.getForegroundHwnd);
 const mockSnapshot = vi.mocked(cache.getSnapshot);
 const mockCachedByTitle = vi.mocked(cache.getCachedWindowByTitle);
 
@@ -172,6 +175,7 @@ beforeEach(() => {
   mockSnapshot.mockReturnValue(null);
   mockCachedByTitle.mockReturnValue(null);
   mockRender.mockReturnValue(null);
+  mockFg.mockReturnValue(null);
 });
 
 describe("mouse_click with a captureId", () => {
@@ -329,14 +333,50 @@ describe("mouse_click with a captureId", () => {
 });
 
 describe("gate 2 on the first round", () => {
-  it("brings forward a capture's window that has no title", async () => {
+  it("brings forward a capture's window that has no title (the enumeration does not list it)", async () => {
+    // The real enumWindowsInZOrder skips untitled windows (codex on #1077): only another window is listed.
     const id = capture({ window: { hwnd: String(HWND), title: "", rect: AT_CAPTURE, pid: 77, processStartTimeMs: 1000 } });
     mockTitle.mockReturnValue("");
-    const target = windowRow(HWND, "", false);
-    const other = windowRow(9n, "Notepad", true);
-    mockEnum.mockReturnValueOnce([other, target]).mockReturnValue([{ ...other, isActive: false }, { ...target, isActive: true }]);
-    await mouseClickHandler({ ...CLICK, captureId: id, x: 40, y: 60 });
+    mockEnum.mockReturnValue([windowRow(9n, "Notepad", true)]);
+    let front: bigint = 9n;
+    mockFg.mockImplementation(() => front);
+    mockRestore.mockImplementation((h: bigint) => { front = h; return null as never; });
+    const r = reply(await mouseClickHandler({ ...CLICK, captureId: id, x: 40, y: 60 }));
     expect(mockRestore).toHaveBeenCalledWith(HWND, expect.anything());
+    expect(mockClick).toHaveBeenCalledTimes(1);
+    expect(r.homing).toContain(`brought window ${HWND} to front`);
+  });
+
+  it("an untitled capture window that will not come forward is ForegroundRestricted, and nothing is clicked", async () => {
+    const id = capture({ window: { hwnd: String(HWND), title: "", rect: AT_CAPTURE, pid: 77, processStartTimeMs: 1000 } });
+    mockTitle.mockReturnValue("");
+    mockEnum.mockReturnValue([windowRow(9n, "Notepad", true)]);
+    mockFg.mockReturnValue(9n);
+    const r = reply(await mouseClickHandler({ ...CLICK, captureId: id, x: 40, y: 60 }));
+    expect(r.code).toBe("ForegroundRestricted");
+    expect(mockRestore).toHaveBeenCalledTimes(2);
+    expect(mockClick).not.toHaveBeenCalled();
+  });
+
+  it("an untitled capture window on another virtual desktop is refused, not brought forward", async () => {
+    const id = capture({ window: { hwnd: String(HWND), title: "", rect: AT_CAPTURE, pid: 77, processStartTimeMs: 1000 } });
+    mockTitle.mockReturnValue("");
+    mockEnum.mockReturnValue([windowRow(9n, "Notepad", true)]);
+    mockFg.mockReturnValue(9n);
+    vi.mocked(uia.getVirtualDesktopStatus).mockResolvedValueOnce({ [String(HWND)]: false } as never);
+    const r = reply(await mouseClickHandler({ ...CLICK, captureId: id, x: 40, y: 60 }));
+    expect(r.code).toBe("WindowOnOtherDesktop");
+    expect(mockRestore).not.toHaveBeenCalled();
+    expect(mockClick).not.toHaveBeenCalled();
+  });
+
+  it("an untitled capture window already in front is not refocused", async () => {
+    const id = capture({ window: { hwnd: String(HWND), title: "", rect: AT_CAPTURE, pid: 77, processStartTimeMs: 1000 } });
+    mockTitle.mockReturnValue("");
+    mockEnum.mockReturnValue([windowRow(9n, "Notepad", false)]);
+    mockFg.mockReturnValue(HWND);
+    await mouseClickHandler({ ...CLICK, captureId: id, x: 40, y: 60 });
+    expect(mockRestore).not.toHaveBeenCalled();
     expect(mockClick).toHaveBeenCalledTimes(1);
   });
 

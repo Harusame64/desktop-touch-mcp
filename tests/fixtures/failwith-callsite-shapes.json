@@ -356,42 +356,42 @@
     },
     {
       "file": "src/tools/mouse.ts",
-      "line": 536,
+      "line": 554,
       "tool": "mouse_move",
       "errKind": "identifier",
       "contextShape": "none"
     },
     {
       "file": "src/tools/mouse.ts",
-      "line": 652,
+      "line": 670,
       "tool": "mouse_click",
       "errKind": "new-error",
       "contextShape": "none"
     },
     {
       "file": "src/tools/mouse.ts",
-      "line": 936,
+      "line": 954,
       "tool": "mouse_click",
       "errKind": "identifier",
       "contextShape": "none"
     },
     {
       "file": "src/tools/mouse.ts",
-      "line": 1035,
+      "line": 1053,
       "tool": "mouse_drag",
       "errKind": "new-error",
       "contextShape": "object-hoisted"
     },
     {
       "file": "src/tools/mouse.ts",
-      "line": 1192,
+      "line": 1210,
       "tool": "mouse_drag",
       "errKind": "identifier",
       "contextShape": "none"
     },
     {
       "file": "src/tools/mouse.ts",
-      "line": 2283,
+      "line": 2301,
       "tool": "get_cursor_position",
       "errKind": "identifier",
       "contextShape": "none"
