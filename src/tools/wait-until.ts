@@ -675,7 +675,8 @@ function probeFileContains(path: string, matcher: { test(s: string): boolean }, 
       await fh.close().catch(() => undefined);
     }
     // A last line with no newline: only when the file was read to its end and the line stayed as it was for a look.
-    if (offset >= size && carry.length > 0) {
+    // Not while the rest of a let-go line is being skipped: what is kept then is part of it (codex on #1071).
+    if (offset >= size && carry.length > 0 && !skipping) {
       const tail = decode(carry);
       if (tail === lastTail && matcher.test(tail)) return { path, matchedLine: cut(tail), offset: lineStart + carry.length };
       lastTail = tail;

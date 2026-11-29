@@ -208,6 +208,12 @@ describe("wait_until(file_contains)", () => {
     expect(r.observed?.matchedLine).toBe("ready");
   });
 
+  it("does not take what is kept of a let-go line for an unterminated last line", async () => {
+    const f = join(dir, "long16c.log");
+    writeFileSync(f, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("x".repeat(1_100_000), "utf16le")]));
+    expect((await wait("file_contains", { path: f, pattern: "^$", regex: true, fromOffset: 0 }, 600)).code).toBe("WaitTimeout");
+  });
+
   it("reads a one-byte status file that cannot be the start of a byte-order mark", async () => {
     const f = join(dir, "status");
     writeFileSync(f, "1");
