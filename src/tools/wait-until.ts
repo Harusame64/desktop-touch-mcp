@@ -14,6 +14,10 @@ import {
 import { getElementBounds } from "../engine/uia-bridge.js";
 import { WindowExcludedError } from "../engine/tool-exclusion.js";
 import { evaluateInTab, portForTab, listTabsLight } from "../engine/cdp-bridge.js";
+import { getProcessIdentityByPid } from "../engine/win32.js";
+import { open as fsOpen, stat as fsStat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // External hooks — set by terminal.ts and browser.ts after they load.
@@ -90,6 +94,8 @@ export const waitUntilSchema = {
     "terminal_output_contains",
     "element_matches",
     "url_matches",
+    "file_contains",
+    "process_exited",
   ]).describe("Condition to wait for. See per-condition target requirements."),
   target: coercedJsonObject({
     windowTitle: z.string().optional(),
@@ -102,6 +108,12 @@ export const waitUntilSchema = {
     tabId: z.string().optional(),
     by: z.enum(["text", "regex", "role", "ariaLabel"]).optional(),
     fromHwnd: z.string().optional(),     // for focus_changes — initial fg HWND as decimal string
+    path: z.string().optional()
+      .describe("file_contains: the file's absolute path. Lines written after fromOffset are matched against pattern (+regex); the first match comes back cut to 500 chars with the byte offset after it. Read-only, and it reads any file this server's account can read; a file not there yet is waited for."),
+    fromOffset: z.coerce.number().int().min(0).optional()
+      .describe("file_contains: byte offset to read from. Default: the file's end when the wait starts (a NEW line). 0 searches what is already written; pass a previous answer's offset to go on from there."),
+    pid: z.coerce.number().int().min(1).max(2147483647).optional()
+      .describe("process_exited: the process to wait for (or pass windowTitle for the process owning that window). No exit code comes back: this server did not start the process."),
   }).default({}).describe(
     "Target descriptor — fields used depend on condition. Accepts an object literal or a JSON-stringified object."
   ),
@@ -230,6 +242,14 @@ function earnedAdvice(look: LastLook): string[] {
     lines.push("The read ran out of its own budget before answering, so nothing was observed at all — unlike the other silences, this one is not a statement about the window or the element. Some window on this desktop is answering slowly, not necessarily the one you named. The read's own budget is fixed and a longer timeoutMs buys more attempts rather than a longer look, so this helps only if the slowness passes");
   } else if (why === "read_failed") {
     lines.push("The read itself failed, so nothing was learned about the window or the element — the error is in context.lastLook.error. Retry before changing the target");
+  } else if (why === "file_not_found") {
+    lines.push("The file did not exist during the wait — check target.path (the app may write its log elsewhere, or only after it starts)");
+  } else if (why === "file_unreadable") {
+    lines.push("The file could not be read — the error is in context.lastLook.error. Check the path and its permissions");
+  } else if (why === "no_match") {
+    lines.push("The file was read and no new line matched target.pattern — context.lastLook.offset is how far it was read. Pass that as target.fromOffset to go on from there, or fromOffset:0 to search the lines already written");
+  } else if (why === "process_running") {
+    lines.push("The process was still running at the deadline. Increase timeoutMs, or close the app first");
   }
 
   // …and NOWHERE ELSE. The same fact used to be said again after every other silence, on the
@@ -519,6 +539,153 @@ function probeElementMatches(
   };
 }
 
+/** file_contains: the longest line handed back (a log line, not a page of text). */
+const MAX_LINE = 500;
+/** file_contains: bytes read in one look, read in chunks of CHUNK, so a backlog is gone through within a few looks. */
+const LOOK_BYTES = 16 << 20;
+const CHUNK = 1 << 20;
+/** file_contains: a "line" longer than this with no newline is let go of, so one-line files do not grow without end. */
+const MAX_CARRY = 1 << 20;
+
+/**
+ * Public #1069 — `file_contains`: a line matching the pattern is written to a file (an app's own log, which is not in a
+ * terminal pane). Only lines written after `fromOffset` are looked at: by default the file's end when the wait starts
+ * (read on the first look, inside the deadline), so it waits for a line to APPEAR; `fromOffset: 0` searches what is
+ * already there too. It answers the first matching line (cut to MAX_LINE characters) and the byte offset after it, to
+ * wait for the next one from there. It reads and never writes. Like terminal(action='run'), which this server already
+ * has, it reads whatever file the server's account can read: it is a read, and a client grants it as one.
+ *
+ * Lines are found in the bytes (0x0A, or 0x0A 0x00 at an even offset in UTF-16LE), and each is decoded on its own, so
+ * the offsets are byte-exact whatever the encoding (a CP932 log decodes with replacement characters but keeps its
+ * offsets). UTF-16LE is told by the byte-order mark at the file's start. A file not there yet is waited for; a file
+ * that was replaced (another inode or birth time), shrank, or was rewritten in place (the bytes last read are no longer
+ * where they were) is read again from its start. A last line without a
+ * newline is tried only once the whole file has been read and the line stayed the same for a look, so a line still
+ * being written, or cut by a chunk, is not matched half-way.
+ */
+function probeFileContains(path: string, matcher: { test(s: string): boolean }, fromOffset: number | undefined, look: LastLook): () => Promise<{ path: string; matchedLine: string; offset: number } | null> {
+  let offset = -1;          // next byte to read; -1 until the first look
+  let lineStart = 0;        // byte offset where `carry` starts
+  let carry = Buffer.alloc(0);
+  let lastTail: string | null = null;
+  let enc: "utf8" | "utf16le" | null = null;
+  let identity = "";
+  /** The last bytes read before `offset`: a file rewritten in place (same inode, truncated and written again) no longer has them there. */
+  let anchor = Buffer.alloc(0);
+  const cut = (line: string) => (line.length > MAX_LINE ? line.slice(0, MAX_LINE) + "…" : line);
+  const decode = (b: Buffer) => {
+    const t = b.toString(enc ?? "utf8");
+    return t.endsWith("\r") ? t.slice(0, -1) : t;
+  };
+  const newlineAt = (b: Buffer, from: number): number => {
+    if (enc === "utf16le") {
+      for (let k = from + ((lineStart + from) % 2); k + 1 < b.length; k += 2) if (b[k] === 0x0a && b[k + 1] === 0x00) return k;
+      return -1;
+    }
+    return b.indexOf(0x0a, from);
+  };
+  const reset = () => { offset = 0; lineStart = 0; carry = Buffer.alloc(0); lastTail = null; enc = null; anchor = Buffer.alloc(0); };
+  return async () => {
+    let st;
+    try {
+      st = await fsStat(path);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      write(look, code === "ENOENT" ? { why: "file_not_found" } : { why: "file_unreadable", error: String(e) });
+      if (offset < 0 && code === "ENOENT") offset = fromOffset ?? 0;
+      return null;
+    }
+    if (st.isDirectory()) throw new Error(`InvalidArgs: target.path is a folder, not a file: ${JSON.stringify(path)}`);
+    const id = `${st.dev}:${st.ino}:${st.birthtimeMs}`;
+    if (offset < 0) { offset = fromOffset ?? st.size; lineStart = offset; identity = id; }
+    if (id !== identity || st.size < offset) { reset(); identity = id; }
+    let fh;
+    try {
+      fh = await fsOpen(path, "r");
+      if (anchor.length > 0) {
+        const now = Buffer.alloc(anchor.length);
+        const { bytesRead } = await fh.read(now, 0, anchor.length, offset - anchor.length);
+        if (bytesRead !== anchor.length || !now.equals(anchor)) reset();
+      } else if (offset > 0) {
+        // Starting mid-file: what is before the start is the anchor, so a rewrite before anything new is read is seen.
+        const n = Math.min(64, offset);
+        const first = Buffer.alloc(n);
+        const { bytesRead } = await fh.read(first, 0, n, offset - n);
+        anchor = Buffer.from(first.subarray(0, bytesRead));
+      }
+      if (enc === null) {
+        const head = Buffer.alloc(3);
+        const { bytesRead } = await fh.read(head, 0, 3, 0);
+        enc = bytesRead >= 2 && head[0] === 0xff && head[1] === 0xfe ? "utf16le" : "utf8";
+        const bom = enc === "utf16le" ? 2 : bytesRead === 3 && head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0;
+        if (offset < bom) { offset = bom; lineStart = bom; }
+      }
+      let budget = Math.min(st.size - offset, LOOK_BYTES);
+      while (budget > 0) {
+        const buf = Buffer.alloc(Math.min(budget, CHUNK));
+        const { bytesRead } = await fh.read(buf, 0, buf.length, offset);
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+        budget -= bytesRead;
+        anchor = Buffer.from(Buffer.concat([anchor, buf.subarray(0, bytesRead)]).subarray(-64));
+        let b = Buffer.concat([carry, buf.subarray(0, bytesRead)]);
+        let from = 0;
+        for (let nl = newlineAt(b, 0); nl >= 0; nl = newlineAt(b, from)) {
+          const width = enc === "utf16le" ? 2 : 1;
+          const line = decode(b.subarray(from, nl));
+          const end = lineStart + nl + width;
+          if (matcher.test(line)) return { path, matchedLine: cut(line), offset: end };
+          from = nl + width;
+        }
+        lineStart += from;
+        b = b.subarray(from);
+        if (b.length > MAX_CARRY) { lineStart += b.length; b = Buffer.alloc(0); }
+        carry = Buffer.from(b);
+      }
+    } catch (e) {
+      write(look, { why: "file_unreadable", error: String(e) });
+      return null;
+    } finally {
+      await fh?.close().catch(() => undefined);
+    }
+    // A last line with no newline: only when the file was read to its end and the line stayed as it was for a look.
+    if (offset >= st.size && carry.length > 0) {
+      const tail = decode(carry);
+      if (tail === lastTail && matcher.test(tail)) return { path, matchedLine: cut(tail), offset: lineStart + carry.length };
+      lastTail = tail;
+    } else {
+      lastTail = null;
+    }
+    write(look, { why: "no_match", offset: lineStart });
+    return null;
+  };
+}
+
+/**
+ * Public #1069 — `process_exited`: the process with `pid` (or the one owning the window `windowTitle`, resolved when
+ * the wait starts) is gone. A pid the OS gave to a newer process counts as gone: on Windows the start time read at the
+ * start must still match. The exit code is not known: this server did not start the process, so it is not its parent.
+ */
+function probeProcessExited(pid: number, startTimeMs: number, look: LastLook): () => Promise<{ pid: number; exited: true; exitCode: null; exitCodeUnavailable: string } | null> {
+  const gone = { pid, exited: true as const, exitCode: null, exitCodeUnavailable: "this server did not start the process, so its exit code cannot be read" };
+  return async () => {
+    try {
+      process.kill(pid, 0);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "ESRCH") return gone;
+      // EPERM: it exists and is not ours to signal. Anything else is not an answer about the process.
+      if (code !== "EPERM") throw new Error(`InvalidArgs: target.pid ${pid} cannot be looked up (${String(code ?? e)})`);
+    }
+    if (startTimeMs > 0) {
+      const now = getProcessIdentityByPid(pid).processStartTimeMs;
+      if (now > 0 && now !== startTimeMs) return gone;
+    }
+    write(look, { why: "process_running", pid });
+    return null;
+  };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Handler
 // ─────────────────────────────────────────────────────────────────────────────
@@ -527,7 +694,7 @@ type WaitArgs = {
   condition:
     | "window_appears" | "window_disappears" | "focus_changes" | "value_changes"
     | "element_appears" | "ready_state" | "terminal_output_contains" | "element_matches"
-    | "url_matches";
+    | "url_matches" | "file_contains" | "process_exited";
   target: {
     windowTitle?: string;
     elementName?: string;
@@ -539,6 +706,9 @@ type WaitArgs = {
     tabId?: string;
     by?: "text" | "regex" | "role" | "ariaLabel";
     fromHwnd?: string;
+    path?: string;
+    fromOffset?: number;
+    pid?: number;
   };
   timeoutMs: number;
   intervalMs: number;
@@ -621,6 +791,48 @@ export const waitUntilHandler = async ({ condition, target, timeoutMs, intervalM
         }
         probe = probeElementMatches(target.by, target.pattern, lastLook, target.port, target.tabId, target.scope);
         break;
+      case "file_contains": {
+        if (!target.path || !target.pattern) {
+          return failCode("InvalidArgs", "target.path and target.pattern are required for file_contains", { suggest: ["Pass target.path (an absolute path) and target.pattern"] });
+        }
+        if (!isAbsolute(target.path)) {
+          return failCode("InvalidArgs", `target.path must be an absolute path: ${JSON.stringify(target.path)}`, { suggest: ["Pass the file's full path, as the app writes it"] });
+        }
+        let matcher: { test(s: string): boolean };
+        if (target.regex) {
+          try { matcher = new RegExp(target.pattern); } catch (e) {
+            return failCode("InvalidArgs", `target.pattern is not a valid regular expression: ${(e as Error).message}`, { suggest: ["Fix the pattern, or drop target.regex to match it as plain text"] });
+          }
+        } else {
+          const p = target.pattern;
+          matcher = { test: (s: string) => s.includes(p) };
+        }
+        // The file is first read by the first look, inside the deadline (a slow share answers within timeoutMs too).
+        probe = probeFileContains(target.path, matcher, target.fromOffset, lastLook);
+        break;
+      }
+      case "process_exited": {
+        let pid = target.pid;
+        if (pid === undefined && target.windowTitle) {
+          const w = findWindow(target.windowTitle);
+          if (!w) {
+            return failCode("WindowNotFound", `process_exited: no window matches ${JSON.stringify(target.windowTitle)}, so there is no process to wait for`, {
+              suggest: ["Check the title with {tool:list_window_titles}, or pass target.pid", "If the window has already closed, the process may have exited: use window_disappears to wait for a window"],
+            });
+          }
+          pid = getWindowProcessId(w.hwnd);
+          if (!pid) {
+            return failCode("WindowNotFound", `process_exited: the window ${JSON.stringify(w.title)} closed, or its process could not be read, as it was found`, {
+              suggest: ["Wait with window_disappears instead, or pass target.pid"],
+            });
+          }
+        }
+        if (!pid) {
+          return failCode("InvalidArgs", "target.pid or target.windowTitle is required for process_exited", { suggest: ["Pass target.pid, or target.windowTitle for the process that owns that window"] });
+        }
+        probe = probeProcessExited(pid, getProcessIdentityByPid(pid).processStartTimeMs, lastLook);
+        break;
+      }
       default: {
         const _exhaust: never = condition;
         return failWith(`Unsupported condition: ${String(_exhaust)}`, "wait_until");
@@ -718,15 +930,16 @@ export function registerWaitUntilTool(server: McpServer): void {
     "wait_until",
     buildDesc({
       purpose: "Server-side poll for an observable condition — replaces run_macro({sleep:N}) and screenshot-polling loops.",
-      details: "condition selects what to watch: window_appears/window_disappears (target.windowTitle required), focus_changes (optional target.fromHwnd), element_appears/value_changes (target.windowTitle + target.elementName required, UIA; min 500ms interval, except before the last look), ready_state (target.windowTitle; visible + not minimized), terminal_output_contains (target.windowTitle + target.pattern required [+target.regex:true], needs terminal tools loaded), element_matches (target.by + target.pattern required, needs browser tools loaded), url_matches (target.pattern required [+target.regex:true]; matches the active tab's location.href via CDP — use for SPA route changes, redirects, OAuth flows). Returns {ok:true, elapsedMs, observed} on success. timeoutMs default 5000 (max 60000).",
+      details: "condition selects what to watch: window_appears/window_disappears (target.windowTitle required), focus_changes (optional target.fromHwnd), element_appears/value_changes (target.windowTitle + target.elementName required, UIA; min 500ms interval, except before the last look), ready_state (target.windowTitle; visible + not minimized), terminal_output_contains (target.windowTitle + target.pattern required [+target.regex:true], needs terminal tools loaded), element_matches (target.by + target.pattern required, needs browser tools loaded), url_matches (target.pattern required [+target.regex:true]; matches the active tab's location.href via CDP — use for SPA route changes, redirects, OAuth flows), file_contains (target.path + target.pattern: a new line in a file, e.g. an app's log), process_exited (target.pid or target.windowTitle). Returns {ok:true, elapsedMs, observed} on success. timeoutMs default 5000 (max 60000).",
       prefer: "Use terminal_output_contains to detect CLI command completion. Use element_matches for browser DOM readiness after navigation.",
-      caveats: "element_matches/url_matches need a browser CDP connection (browser_open first). On timeout: {ok:false, code:'WaitTimeout', error, suggest:[...]}; suggest[] may open with a line earned by the last poll — read it, do not index. element_appears/value_changes spawn a UIA process per poll and on timeout return context.lastLook: did the element resolve, why not, and for value_changes baseline/latest — the field's VALUE, so a masked credential arrives as mask characters; for url_matches and element_matches, context.lastLook.error says why the last read failed (CDP timeout, a scope matching nothing). For any condition, a poll unfinished at timeoutMs gives context.lastPoll {answered:false, ranMs}. Other codes: 'InvalidArgs' (a regex or scope that won't compile, an unknown tabId), 'ToolError' (validation / missing hook — read the message), 'BrowserNotConnected' (re-attach via browser_open), and 'WindowExcluded' for a target this server may not act through, answered at once rather than polled. Branch on code.",
+      caveats: "element_matches/url_matches need a browser CDP connection (browser_open first). On timeout: {ok:false, code:'WaitTimeout', error, suggest:[...]}; suggest[] may open with a line earned by the last poll — read it, do not index. element_appears/value_changes spawn a UIA process per poll and on timeout return context.lastLook: did the element resolve, why not, and for value_changes baseline/latest — the field's VALUE, so a masked credential arrives as mask characters; for url_matches and element_matches, context.lastLook.error says why the last read failed (CDP timeout, a scope matching nothing). For any condition, a poll unfinished at timeoutMs gives context.lastPoll {answered:false, ranMs}. Other codes: 'InvalidArgs' (a regex or scope that won't compile, an unknown tabId), 'ToolError' (validation / missing hook — read the message), 'BrowserNotConnected' (re-attach via browser_open), 'WindowNotFound' (process_exited: no window by that title), and 'WindowExcluded' for a target this server may not act through, answered at once rather than polled. Branch on code.",
       examples: [
         "wait_until({condition:'window_appears', target:{windowTitle:'Save As'}, timeoutMs:10000})",
         "wait_until({condition:'terminal_output_contains', target:{windowTitle:'Terminal', pattern:'$ '}, timeoutMs:30000})",
         "wait_until({condition:'element_matches', target:{by:'text', pattern:'Submit', scope:'#checkout-form'}})",
         "wait_until({condition:'url_matches', target:{pattern:'/dashboard'}, timeoutMs:15000})",
         "wait_until({condition:'url_matches', target:{pattern:'^https://app\\\\.example\\\\.com/orders/[0-9]+$', regex:true}})",
+        "wait_until({condition:'file_contains', target:{path:'C:\\\\app\\\\log\\\\app.log', pattern:'ready'}, timeoutMs:30000})",
       ],
     }),
     waitUntilRegistrationSchema,

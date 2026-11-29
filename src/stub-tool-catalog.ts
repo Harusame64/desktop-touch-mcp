@@ -2133,7 +2133,7 @@ export const STUB_TOOL_CATALOG: StubToolCatalogEntry[] = [
   },
   {
     "name": "wait_until",
-    "description": "Purpose: Server-side poll for an observable condition — replaces run_macro({sleep:N}) and screenshot-polling loops.\nDetails: condition selects what to watch: window_appears/window_disappears (target.windowTitle required), focus_changes (optional target.fromHwnd), element_appears/value_changes (target.windowTitle + target.elementName required, UIA; min 500ms interval, except before the last look), ready_state (target.windowTitle; visible + not minimized), terminal_output_contains (target.windowTitle + target.pattern required [+target.regex:true], needs terminal tools loaded), element_matches (target.by + target.pattern required, needs browser tools loaded), url_matches (target.pattern required [+target.regex:true]; matches the active tab's location.href via CDP — use for SPA route changes, redirects, OAuth flows). Returns {ok:true, elapsedMs, observed} on success. timeoutMs default 5000 (max 60000).\nPrefer: Use terminal_output_contains to detect CLI command completion. Use element_matches for browser DOM readiness after navigation.\nCaveats: element_matches/url_matches need a browser CDP connection (browser_open first). On timeout: {ok:false, code:'WaitTimeout', error, suggest:[...]}; suggest[] may open with a line earned by the last poll — read it, do not index. element_appears/value_changes spawn a UIA process per poll and on timeout return context.lastLook: did the element resolve, why not, and for value_changes baseline/latest — the field's VALUE, so a masked credential arrives as mask characters; for url_matches and element_matches, context.lastLook.error says why the last read failed (CDP timeout, a scope matching nothing). For any condition, a poll unfinished at timeoutMs gives context.lastPoll {answered:false, ranMs}. Other codes: 'InvalidArgs' (a regex or scope that won't compile, an unknown tabId), 'ToolError' (validation / missing hook — read the message), 'BrowserNotConnected' (re-attach via browser_open), and 'WindowExcluded' for a target this server may not act through, answered at once rather than polled. Branch on code.\nExamples:\n  wait_until({condition:'window_appears', target:{windowTitle:'Save As'}, timeoutMs:10000})\n  wait_until({condition:'terminal_output_contains', target:{windowTitle:'Terminal', pattern:'$ '}, timeoutMs:30000})\n  wait_until({condition:'element_matches', target:{by:'text', pattern:'Submit', scope:'#checkout-form'}})\n  wait_until({condition:'url_matches', target:{pattern:'/dashboard'}, timeoutMs:15000})\n  wait_until({condition:'url_matches', target:{pattern:'^https://app\\\\.example\\\\.com/orders/[0-9]+$', regex:true}})",
+    "description": "Purpose: Server-side poll for an observable condition — replaces run_macro({sleep:N}) and screenshot-polling loops.\nDetails: condition selects what to watch: window_appears/window_disappears (target.windowTitle required), focus_changes (optional target.fromHwnd), element_appears/value_changes (target.windowTitle + target.elementName required, UIA; min 500ms interval, except before the last look), ready_state (target.windowTitle; visible + not minimized), terminal_output_contains (target.windowTitle + target.pattern required [+target.regex:true], needs terminal tools loaded), element_matches (target.by + target.pattern required, needs browser tools loaded), url_matches (target.pattern required [+target.regex:true]; matches the active tab's location.href via CDP — use for SPA route changes, redirects, OAuth flows), file_contains (target.path + target.pattern: a new line in a file, e.g. an app's log), process_exited (target.pid or target.windowTitle). Returns {ok:true, elapsedMs, observed} on success. timeoutMs default 5000 (max 60000).\nPrefer: Use terminal_output_contains to detect CLI command completion. Use element_matches for browser DOM readiness after navigation.\nCaveats: element_matches/url_matches need a browser CDP connection (browser_open first). On timeout: {ok:false, code:'WaitTimeout', error, suggest:[...]}; suggest[] may open with a line earned by the last poll — read it, do not index. element_appears/value_changes spawn a UIA process per poll and on timeout return context.lastLook: did the element resolve, why not, and for value_changes baseline/latest — the field's VALUE, so a masked credential arrives as mask characters; for url_matches and element_matches, context.lastLook.error says why the last read failed (CDP timeout, a scope matching nothing). For any condition, a poll unfinished at timeoutMs gives context.lastPoll {answered:false, ranMs}. Other codes: 'InvalidArgs' (a regex or scope that won't compile, an unknown tabId), 'ToolError' (validation / missing hook — read the message), 'BrowserNotConnected' (re-attach via browser_open), 'WindowNotFound' (process_exited: no window by that title), and 'WindowExcluded' for a target this server may not act through, answered at once rather than polled. Branch on code.\nExamples:\n  wait_until({condition:'window_appears', target:{windowTitle:'Save As'}, timeoutMs:10000})\n  wait_until({condition:'terminal_output_contains', target:{windowTitle:'Terminal', pattern:'$ '}, timeoutMs:30000})\n  wait_until({condition:'element_matches', target:{by:'text', pattern:'Submit', scope:'#checkout-form'}})\n  wait_until({condition:'url_matches', target:{pattern:'/dashboard'}, timeoutMs:15000})\n  wait_until({condition:'url_matches', target:{pattern:'^https://app\\\\.example\\\\.com/orders/[0-9]+$', regex:true}})\n  wait_until({condition:'file_contains', target:{path:'C:\\\\app\\\\log\\\\app.log', pattern:'ready'}, timeoutMs:30000})",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2148,7 +2148,9 @@ export const STUB_TOOL_CATALOG: StubToolCatalogEntry[] = [
             "ready_state",
             "terminal_output_contains",
             "element_matches",
-            "url_matches"
+            "url_matches",
+            "file_contains",
+            "process_exited"
           ],
           "description": "Condition to wait for. See per-condition target requirements."
         },
@@ -2191,6 +2193,22 @@ export const STUB_TOOL_CATALOG: StubToolCatalogEntry[] = [
             },
             "fromHwnd": {
               "type": "string"
+            },
+            "path": {
+              "description": "file_contains: the file's absolute path. Lines written after fromOffset are matched against pattern (+regex); the first match comes back cut to 500 chars with the byte offset after it. Read-only, and it reads any file this server's account can read; a file not there yet is waited for.",
+              "type": "string"
+            },
+            "fromOffset": {
+              "description": "file_contains: byte offset to read from. Default: the file's end when the wait starts (a NEW line). 0 searches what is already written; pass a previous answer's offset to go on from there.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "pid": {
+              "description": "process_exited: the process to wait for (or pass windowTitle for the process owning that window). No exit code comes back: this server did not start the process.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
             }
           }
         },

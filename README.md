@@ -237,7 +237,7 @@ On an Apple Silicon Mac (macOS 14 or later) the same `npx` command starts a macO
 | Tool | Description |
 |---|---|
 | `terminal` | Unified command execution: `run` (send + wait + read), `read` (OCR/UIA), and `send`. `run` completion modes: `quiet`, `pattern`, and `exit` (waits for the command to finish + returns its exit code — see [Terminal command completion](docs/guide.md#terminal-command-completion-until)). |
-| `wait_until` | Efficient server-side polling for window, focus, text, or URL state changes. |
+| `wait_until` | Efficient server-side polling for window, focus, text, URL, log-file, or process-exit state changes. |
 | `window_dock` / `focus_window` | Window management: `pin` (always-on-top), `unpin`, `dock` (corner snap), and `focus`. |
 | `workspace_launch` | Launch apps and auto-detect new HWNDs (supports localized titles). |
 | `run_macro` | Batch up to 50 operations into a single round-trip for maximum efficiency. |
