@@ -40,6 +40,10 @@ const MAX_CHARS = 2500;
 // keep the global cap tight so unrelated tools can't silently bloat past 2500.
 const MAX_CHARS_OVERRIDES: Record<string, number> = {
   terminal: 4000,
+  // `wait_until` was over 2500 on main already (2549 counted in full): this parser stops the examples at their first
+  // `]`, and the url_matches regex example's `[0-9]` hid the examples after it. Public #1069 added file_contains and
+  // process_exited (their details are in the target fields' own descriptions), so the cap is 2800.
+  wait_until: 2800,
   // `scroll` is the ADR-018 dispatcher (action='raw' / 'to_element' / 'smart' /
   // 'capture' / 'read'); each action carries non-trivial usage guidance — most
   // recently PR #293 expanded action='raw' with empirical amount-vs-scroll-

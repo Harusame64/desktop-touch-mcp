@@ -229,7 +229,7 @@ Apple Silicon の Mac（macOS 14 以降）では、同じ `npx` で macOS 用の
 | ツール | 概要 |
 |---|---|
 | `terminal` | コマンド実行の統合：`run`（送信＋完了待ち＋読み取り）・`read`（OCR/UIA）・`send`。`run` の完了判定は `quiet`・`pattern`・`exit`（コマンドの**終了**を待ち exit code を返す → [ターミナルの完了判定](docs/guide.ja.md#ターミナルの完了判定-until)）。 |
-| `wait_until` | ウィンドウ・フォーカス・テキスト・URL の状態変化をサーバー側で効率よく待つ。 |
+| `wait_until` | ウィンドウ・フォーカス・テキスト・URL・ログファイル・プロセスの終了をサーバー側で効率よく待つ。 |
 | `window_dock` / `focus_window` | ウィンドウ管理：`pin`（最前面固定）・`unpin`・`dock`（画面隅へ寄せる）・`focus`。 |
 | `workspace_launch` | アプリを起動し、新しいウィンドウ（HWND）を自動で見つける（ローカライズされたタイトルにも対応）。 |
 | `run_macro` | 最大 50 の操作を 1 往復にまとめて実行する。 |

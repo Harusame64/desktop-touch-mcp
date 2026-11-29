@@ -557,7 +557,11 @@ wait_until(condition="value_matches",           target={windowTitle:"Notepad", e
 wait_until(condition="page_ready",              target={windowTitle:"Chrome"})
 wait_until(condition="terminal_output_contains", target={windowTitle:"PowerShell", pattern:"Done"})
 wait_until(condition="element_matches",         target={windowTitle:"Notepad", selector:"#status", pattern:"ready"})
+wait_until(condition="file_contains",           target={path:"C:\\Users\\me\\AppData\\Local\\app\\log\\app.log", pattern:"avm_trace"})
+wait_until(condition="process_exited",          target={windowTitle:"Ruffle"})
 ```
+
+`file_contains` answers the first line written after `target.fromOffset` (default: the file's end when the wait starts) that matches, cut to 500 characters, with the byte offset after it; it reads and never writes. `process_exited` (`target.pid`, or `target.windowTitle` for the process owning that window) answers when the process is gone; there is no exit code, since this server did not start it.
 
 | Parameter | Meaning |
 |---|---|
