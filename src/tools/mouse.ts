@@ -9,6 +9,7 @@ import {
   getForegroundHwnd,
   getWindowRectByHwnd,
   getWindowTitleW,
+  getWindowRenderState,
 } from "../engine/win32.js";
 import {
   updateWindowCache,
@@ -129,7 +130,8 @@ async function applyHoming(
   pinnedHwnd?: bigint,
   /**
    * Public #1070 — bring the window forward and stop: a click given in a capture's pixels is carried by the
-   * capture's own window rectangle (`_capture-space.ts`), so the title snapshot's offset would be added twice.
+   * capture's own window rectangle (`_capture-space.ts`), so the title snapshot's offset would be added twice. A
+   * display capture already shows windows where they are, so no cached offset applies to it either (codex on #1077).
    */
   opts?: { focusOnly?: boolean },
 ): Promise<HomingResult> {
@@ -172,7 +174,7 @@ async function applyHoming(
       // Public #1070 (codex on #1077): a window pinned by handle that the enumeration leaves out — it lists only
       // titled windows. It is focused by handle and checked against the foreground window itself; the list would
       // never find it, and the click would go to whatever is in front.
-      if (getForegroundHwnd() !== pinnedHwnd) {
+      if (getForegroundHwnd() !== pinnedHwnd || getWindowRenderState(pinnedHwnd)?.minimized === true) {
         const away = await offDesktopTarget({ hwnd: pinnedHwnd, title: windowTitle ?? "", isCloaked: true }, [], undefined);
         if (away) return { x, y, notes, offDesktop: away };
         restoreAndFocusWindow(pinnedHwnd, { force: !!force });
@@ -186,7 +188,12 @@ async function applyHoming(
         updateWindowCache(enumWindowsInZOrder());
         notes.push(reached ? `brought window ${pinnedHwnd} to front` : "ForceFocusRefused");
       }
-    } else if (!active || !isTarget(active)) {
+    } else if (
+      !active || !isTarget(active) ||
+      // win2 on #1077 (5b, 1 in 6): a window minimized just now can still be the foreground window, and "already
+      // active" skipped its restore. A window pinned by handle is restored when it is minimized, even in front.
+      (pinnedHwnd !== undefined && active.isMinimized)
+    ) {
       const target = windows.find(isTarget);
       // internal #221: bringing a window on another virtual desktop forward switches the user's
       // desktop. Refused before anything is focused or corrected.
@@ -606,6 +613,16 @@ function openCaptureTarget(
   return { space, pinned, title, warnings };
 }
 
+/**
+ * A restore is asked for and the window comes back a moment later; the rectangle read before that is the minimized
+ * one. Waits up to 500 ms for the window to stop being minimized. One that never does is refused after (captureCorrection).
+ */
+async function settleRestored(hwnd: bigint): Promise<void> {
+  for (let i = 0; i < 10 && getWindowRenderState(hwnd)?.minimized === true; i++) {
+    await new Promise<void>((r) => setTimeout(r, 50));
+  }
+}
+
 function outsideCapture(tool: "mouse_click" | "mouse_drag", space: CaptureSpace, x: number, y: number): ToolResult {
   return failArgs(
     `(${x}, ${y}) is outside the capture, which is ${space.width}x${space.height} pixels; coordinates with captureId are pixels of that image.`,
@@ -735,7 +752,7 @@ export const mouseClickHandler = async ({
       const result = await applyHoming(
         screenX, screenY, effectiveTitle, elementName, elementId, force,
         fromCapture?.pinned ?? (hwnd !== undefined ? resolvedWin?.hwnd : undefined),
-        fromCapture?.pinned !== undefined ? { focusOnly: true } : undefined,
+        fromCapture ? { focusOnly: true } : undefined,
       );
       if (result.offDesktop) return offDesktopFailure("mouse_click", result.offDesktop, { lensId });
       tx = result.x; ty = result.y;
@@ -791,6 +808,7 @@ export const mouseClickHandler = async ({
     }
 
     // Public #1070: the capture's window now, read after it was brought forward (a minimized one is restored first).
+    if (homing && fromCapture?.pinned !== undefined) await settleRestored(fromCapture.pinned);
     const captureReport = fromCapture ? captureCorrection(fromCapture, homing, { x, y }) : undefined;
     if (captureReport) { tx += captureReport.dx; ty += captureReport.dy; }
 
@@ -1000,7 +1018,7 @@ export const mouseDragHandler = async ({
       const result = await applyHoming(
         startX, startY, effectiveTitle, undefined, undefined, undefined,
         fromCapture?.pinned ?? (hwnd !== undefined ? resolvedWin?.hwnd : undefined),
-        fromCapture?.pinned !== undefined ? { focusOnly: true } : undefined,
+        fromCapture ? { focusOnly: true } : undefined,
       );
       if (result.offDesktop) return offDesktopFailure("mouse_drag", result.offDesktop, { lensId });
       const dx = result.x - startX;
@@ -1035,6 +1053,7 @@ export const mouseDragHandler = async ({
     }
 
     // Public #1070: the capture's window now; both ends move with it.
+    if (homing && fromCapture?.pinned !== undefined) await settleRestored(fromCapture.pinned);
     const captureReport = fromCapture ? captureCorrection(fromCapture, homing, { x: startXIn, y: startYIn }, { x: endXIn, y: endYIn }) : undefined;
     if (captureReport) { tsx += captureReport.dx; tsy += captureReport.dy; tex += captureReport.dx; tey += captureReport.dy; }
 

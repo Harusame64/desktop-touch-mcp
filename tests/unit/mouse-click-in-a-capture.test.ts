@@ -400,6 +400,42 @@ describe("gate 2 on the first round", () => {
     expect(mockClick).toHaveBeenCalledTimes(1);
   });
 
+  it("win2 5b: restores a minimized window that is still the foreground window", async () => {
+    // Minimizing can leave the window foreground; "already active" used to skip the restore, and the click was
+    // refused as CaptureWindowMinimized (1 in 6 on Windows).
+    const id = capture();
+    let restored = false;
+    mockEnum.mockImplementation(() => [{ ...windowRow(HWND, TITLE, true), isMinimized: !restored }]);
+    mockRestore.mockImplementation(() => { restored = true; return null as never; });
+    mockRender.mockImplementation(() => ({ minimized: !restored }) as never);
+    const r = reply(await mouseClickHandler({ ...CLICK, captureId: id, x: 40, y: 60 }));
+    expect(mockRestore).toHaveBeenCalledWith(HWND, expect.anything());
+    expect(r.ok).toBe(true);
+    expect(mockMove).toHaveBeenCalledWith(190, 350, 0);
+  });
+
+  it("waits for a restore that lands a moment after it was asked for", async () => {
+    const id = capture();
+    let reads = 0;
+    mockRender.mockImplementation(() => ({ minimized: reads++ < 3 }) as never);
+    const r = reply(await mouseClickHandler({ ...CLICK, captureId: id, x: 40, y: 60 }));
+    expect(r.ok).toBe(true);
+    expect(mockClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("an untitled window minimized in front is restored too", async () => {
+    const id = capture({ window: { hwnd: String(HWND), title: "", rect: AT_CAPTURE, pid: 77, processStartTimeMs: 1000 } });
+    mockTitle.mockReturnValue("");
+    mockEnum.mockReturnValue([windowRow(9n, "Notepad", false)]);
+    mockFg.mockReturnValue(HWND);
+    let restored = false;
+    mockRestore.mockImplementation(() => { restored = true; return null as never; });
+    mockRender.mockImplementation(() => ({ minimized: !restored }) as never);
+    const r = reply(await mouseClickHandler({ ...CLICK, captureId: id, x: 40, y: 60 }));
+    expect(mockRestore).toHaveBeenCalledWith(HWND, expect.anything());
+    expect(r.ok).toBe(true);
+  });
+
   it("accepts the capture's own window in another spelling of its handle", async () => {
     const id = capture();
     const r = reply(await mouseClickHandler({ ...CLICK, captureId: id, hwnd: "0x" + HWND.toString(16), x: 40, y: 60 }));
@@ -430,6 +466,33 @@ describe("gate 2 on the first round", () => {
     expect(r.capture.windowRectUnread).toBe(true);
     mockGone.mockReturnValue(true);
     expect(reply(await mouseClickHandler({ ...CLICK, captureId: id, x: 40, y: 60 })).code).toBe("CaptureWindowGone");
+  });
+});
+
+describe("codex on #1077: a display capture gets no cached offset", () => {
+  it("with windowTitle, the title snapshot's offset is not added to a display capture's pixels", async () => {
+    const id = capture({ origin: { x: 0, y: 0 }, scale: 1, window: undefined });
+    mockSnapshot.mockReturnValue({ x: 0, y: 0, width: 800, height: 600 });
+    mockCachedByTitle.mockReturnValue({ hwnd: HWND, title: TITLE, region: AT_CAPTURE, zOrder: 0, timestamp: Date.now() } as never);
+    await mouseClickHandler({ ...CLICK, captureId: id, windowTitle: TITLE, x: 300, y: 200 });
+    expect(mockMove).toHaveBeenCalledWith(300, 200, 0);
+  });
+
+  it("without windowTitle, the containing window's cached delta is not added either", async () => {
+    const id = capture({ origin: { x: 0, y: 0 }, scale: 1, window: undefined });
+    vi.mocked(cache.findContainingWindow).mockReturnValue({ hwnd: HWND, title: TITLE, region: AT_CAPTURE, zOrder: 0, timestamp: Date.now() } as never);
+    vi.mocked(cache.computeWindowDelta).mockReturnValue({ dx: 40, dy: 40, sizeChanged: false });
+    await mouseClickHandler({ ...CLICK, captureId: id, x: 300, y: 200 });
+    expect(mockMove).toHaveBeenCalledWith(300, 200, 0);
+  });
+
+  it("a drag on a display capture is not offset", async () => {
+    const id = capture({ origin: { x: 0, y: 0 }, scale: 1, window: undefined });
+    vi.mocked(cache.findContainingWindow).mockReturnValue({ hwnd: HWND, title: TITLE, region: AT_CAPTURE, zOrder: 0, timestamp: Date.now() } as never);
+    vi.mocked(cache.computeWindowDelta).mockReturnValue({ dx: 40, dy: 40, sizeChanged: false });
+    const r = reply(await mouseDragHandler({ homing: true, speed: 0, verifyDelivery: false, captureId: id, startX: 10, startY: 20, endX: 100, endY: 50 }));
+    expect(r.from).toEqual({ x: 10, y: 20 });
+    expect(r.to).toEqual({ x: 100, y: 50 });
   });
 });
 
