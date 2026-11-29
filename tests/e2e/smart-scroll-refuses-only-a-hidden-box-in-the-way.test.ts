@@ -131,6 +131,8 @@ describe.skipIf(!CHROME_AVAILABLE)("smart scroll refuses only a hidden box in th
     await load(S("body{overflow:hidden}#dlg{position:fixed;inset:40px;overflow:auto;background:#fff}") + F + `<div id="dlg">${F}${T}</div>`);
     const r = await scroll();
     expect(r.ok).toBe(true);
+    // The dialog is pinned to the window: the locked page is not what aligns it (win2 on #1063).
+    expect(((r.warnings as string[] | undefined) ?? []).join(" ")).not.toContain("Aligned 'nearest'");
     const w = await where();
     expect(w.scrollY).toBe(0);
     expect(w.top).toBeGreaterThanOrEqual(0);

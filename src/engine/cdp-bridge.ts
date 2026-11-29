@@ -2111,6 +2111,9 @@ export async function findHiddenScrollersCdp(
     // itself is judged first: a fixed drawer with overflow:hidden still holds the target (/code-review).
     if (cs.position === 'fixed' && n instanceof HTMLElement && oP.call(n) === null) { pinned = true; break; }
   }
+  // A target pinned to the window is not moved by it, locked or not: no 'nearest' for it (win2 on #1063: a target in a
+  // fixed dialog was told the scroll aligned 'nearest' for the locked page, which changed nothing).
+  if (pinned) out.pageLocked = false;
   if (pinned || !body) return out;
   // body is its own scroll box when html's overflow is not visible (so body's does not go to the window) and body's
   // is not either. In quirks mode body is then not the scrolling element; when it is, it scrolls the window.
