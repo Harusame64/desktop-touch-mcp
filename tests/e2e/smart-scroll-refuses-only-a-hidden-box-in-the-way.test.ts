@@ -214,6 +214,8 @@ describe.skipIf(!CHROME_AVAILABLE)("smart scroll refuses only a hidden box in th
     const r = await scroll();
     expect(r.code).toBe("OverflowHiddenAncestor");
     expect((r.context as Record<string, unknown>).box).toBe("div#box");
+    // Refused by the check, before anything moved, not by the net after.
+    expect(String(r.error)).not.toContain("put back");
     expect((await where()).box).toBe(0);
   });
 
@@ -223,12 +225,15 @@ describe.skipIf(!CHROME_AVAILABLE)("smart scroll refuses only a hidden box in th
       r.innerHTML = '<div id="sbox" style="height:200px;overflow:hidden"><slot></slot></div>'; return 1; })()`, null, PORT);
     const r = await scroll();
     expect(r.code).toBe("OverflowHiddenAncestor");
+    expect(String(r.error)).toContain("'div#sbox' has overflow:hidden and would have to scroll");
     expect(await evaluateInTab(`document.querySelector('my-list').shadowRoot.querySelector('#sbox').scrollTop`, null, PORT)).toBe(0);
   });
 
   it("names a hidden form whose control is called tagName, without throwing", async () => {
     await load(S("") + F + `<form id="box" style="overflow:hidden"><input name="tagName"><input name="id"><input name="classList">${T}</form>` + F);
-    expect((await scroll()).ok).toBe(true);
+    const r = await scroll();
+    expect(r.ok).toBe(true);
+    expect(((r.warnings as string[] | undefined) ?? []).join(" ")).not.toContain("could not be read");
   });
 
   it("puts everything back and refuses when the scroll moved a hidden box the check did not foresee", async () => {
