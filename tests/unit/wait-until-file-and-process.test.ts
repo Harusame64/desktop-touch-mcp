@@ -191,6 +191,23 @@ describe("wait_until(file_contains)", () => {
     expect((await wait("file_contains", { path: f, pattern: "ready" })).observed?.matchedLine).toBe("ready");
   });
 
+  it("keeps a UTF-16LE newline split across writes after a let-go long line", async () => {
+    const f = join(dir, "long16.log");
+    writeFileSync(f, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("x".repeat(1_100_000), "utf16le"), Buffer.from([0x0a])]));
+    later(150, () => appendFileSync(f, Buffer.concat([Buffer.from([0x00]), Buffer.from("ready\n", "utf16le")])));
+    const r = await wait("file_contains", { path: f, pattern: "^ready$", regex: true, fromOffset: 0 }, 3000);
+    expect(r.observed?.matchedLine).toBe("ready");
+  });
+
+  it("keeps a UTF-16LE newline split across writes where the long line is let go of", async () => {
+    // 1.4 MB: the second read ends on the lone 0x0A and is where the line passes 1 MiB.
+    const f = join(dir, "long16b.log");
+    writeFileSync(f, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("x".repeat(700_000), "utf16le"), Buffer.from([0x0a])]));
+    later(150, () => appendFileSync(f, Buffer.concat([Buffer.from([0x00]), Buffer.from("ready\n", "utf16le")])));
+    const r = await wait("file_contains", { path: f, pattern: "^ready$", regex: true, fromOffset: 0 }, 3000);
+    expect(r.observed?.matchedLine).toBe("ready");
+  });
+
   it("reads a one-byte status file that cannot be the start of a byte-order mark", async () => {
     const f = join(dir, "status");
     writeFileSync(f, "1");

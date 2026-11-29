@@ -643,7 +643,9 @@ function probeFileContains(path: string, matcher: { test(s: string): boolean }, 
         if (skipping) {
           // The rest of a let-go line (codex on #1071: its suffix "ready" is not a line "ready").
           const nl = newlineAt(b, 0);
-          if (nl < 0) { lineStart += b.length; carry = Buffer.alloc(0); continue; }
+          // A UTF-16LE newline's 0x0A may have come without its 0x00 yet (codex on #1071): its last byte is kept.
+          const keep = enc === "utf16le" ? 1 : 0;
+          if (nl < 0) { lineStart += b.length - keep; carry = Buffer.from(b.subarray(b.length - keep)); continue; }
           from = nl + (enc === "utf16le" ? 2 : 1);
           skipping = false;
         }
@@ -656,7 +658,12 @@ function probeFileContains(path: string, matcher: { test(s: string): boolean }, 
         }
         lineStart += from;
         b = b.subarray(from);
-        if (b.length > MAX_CARRY) { lineStart += b.length; b = Buffer.alloc(0); skipping = true; }
+        if (b.length > MAX_CARRY) {
+          const keep = enc === "utf16le" ? 1 : 0;
+          lineStart += b.length - keep;
+          b = b.subarray(b.length - keep);
+          skipping = true;
+        }
         carry = Buffer.from(b);
       }
       size = st.size;
