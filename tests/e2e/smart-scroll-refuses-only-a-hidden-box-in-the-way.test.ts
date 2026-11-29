@@ -239,9 +239,21 @@ describe.skipIf(!CHROME_AVAILABLE)("smart scroll refuses only a hidden box in th
     expect((await scroll()).ok).toBe(true);
   });
 
-  it("does not blame a locked page for a target with no box (display:none)", async () => {
-    await load(S("body{overflow:hidden}") + F + `<div id="t" style="display:none">gone</div>`);
+  it("does not blame a hidden box for a target with no box (display:none)", async () => {
+    // Its rect is all zeros, at the window's top-left, which is outside a box far down the page.
+    await load(S("") + F + `<div id="box" style="height:300px;overflow:hidden"><div id="t" style="display:none">gone</div>${F}</div>`);
     expect((await scroll()).code).not.toBe("OverflowHiddenAncestor");
+  });
+
+  it("on a locked page judges the auto box below by the 'nearest' scroll it will get, not by a centred one", async () => {
+    // The locked window was scrolled by script, so #app shows from far above the window to below it. Centred in
+    // #app the target would be on screen; aligned 'nearest' it lands at #app's bottom, below the window.
+    await load(S("html{overflow:hidden}#app{height:3000px;overflow:auto}") + `<div id="app">${F}${F}${T}</div>` + F);
+    // Scrolled so #app's middle, 1500px down it, sits a little inside the window.
+    await evaluateInTab(`document.scrollingElement.scrollTop = 1500 - innerHeight / 2; 1`, null, PORT);
+    const r = await scroll();
+    expect(r.code).toBe("OverflowHiddenAncestor");
+    expect(await evaluateInTab(`document.querySelector('#app').scrollTop`, null, PORT)).toBe(0);
   });
 
   it("judges a hidden box under transform:scale by what it shows on screen", async () => {
