@@ -10,6 +10,8 @@ import {
   enumWindowsInZOrder,
   getWindowProcessId,
   getProcessIdentityByPid,
+  readForegroundHwnd,
+  getWindowTitleW,
 } from "../engine/win32.js";
 
 export interface FocusLost {
@@ -80,7 +82,18 @@ export async function detectFocusLoss(opts: {
     return null;
   }
 
-  if (!fg) return null;
+  if (!fg) {
+    // Public #1066 (win2 on #1073): after alt+f4 closed the target, an untitled window took the front, which the window
+    // list leaves out, so nothing was compared. The front is then asked of the OS directly; an untitled front is not
+    // the titled target. Only for a caller that asks for `outcome` (keyboard press / type): the leash and the other
+    // callers keep their answer.
+    if (!outcome) return null;
+    const raw = readForegroundHwnd();
+    if (raw === undefined || raw === null) return null;
+    let title = "";
+    try { title = getWindowTitleW(raw) ?? ""; } catch { /* untitled or unreadable: "" */ }
+    fg = { title, hwnd: raw };
+  }
 
   // HWND-based check takes precedence — title rename / Excel-style document
   // suffix changes mid-sequence must not be misread as focus loss (issue #257).
