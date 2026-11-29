@@ -679,14 +679,6 @@ export const screenshotHandler = async (args: {
         // named a title, and keeps the title's restart question (ADR-036, codex on #960). One rule, every road.
         const byHandleKey = hwndParam !== undefined || !effectiveTitle;
 
-        // Save screenshot-time snapshot for homing — survives external cache
-        // mutations from focus_window / window_dock between screenshot and click.
-        saveSnapshotIfTitleFindsIt(
-          wins,
-          effectiveTitle,
-          handlePinned ? byHandle : wins.find((w) => w.title.toLowerCase().includes(effectiveTitle!.toLowerCase())),
-        );
-
         // Resolve the full window title from the partial match, then test the
         // Chromium regex against the resolved title — not the user-supplied
         // substring (which typically won't contain the "- Google Chrome" suffix).
@@ -695,6 +687,11 @@ export const screenshotHandler = async (args: {
           : resolvedWin
             ? wins.find((w) => w.title === resolvedWin.title) ?? pickByTitle(wins, effectiveTitle!)
             : pickByTitle(wins, effectiveTitle!);
+        // Save screenshot-time snapshot for homing — survives external cache
+        // mutations from focus_window / window_dock between screenshot and click.
+        // The window read is passed, so a shown window taken over a minimized twin (which the title finds first, and
+        // homing too) saves no snapshot rather than the twin's zeroed region (codex on #1072).
+        saveSnapshotIfTitleFindsIt(wins, effectiveTitle, handlePinned ? byHandle : resolvedWin2);
         // || not ??: a handle placed by its rect carries title "", and the caller's own title then stands (agy on #963).
         const resolvedTitle = resolvedWin2?.title || effectiveTitle || "";
         const targetHwnd = handlePinned ? handleWin!.hwnd : (resolvedWin2?.hwnd ?? null);

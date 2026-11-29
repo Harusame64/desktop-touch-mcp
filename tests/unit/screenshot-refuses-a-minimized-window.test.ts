@@ -190,7 +190,8 @@ describe("what is not refused, and which refusal comes first (#1067, /code-revie
       wire(true);
       mockResolveWindowTarget.mockResolvedValue(null);
       const second = allMinimized ? { ...shown, isMinimized: true } : shown;
-      mockEnumWindowsInZOrder.mockReturnValue([{ ...game, isMinimized: true }, second]);
+      // A minimized window is listed with a zeroed region, as enumWindowsInZOrder lists it.
+      mockEnumWindowsInZOrder.mockReturnValue([{ ...game, isMinimized: true, region: { x: 0, y: 0, width: 0, height: 0 } }, second]);
       mockRenderState.mockImplementation((h: bigint) => ({ rect: game.region, visible: true, minimized: h === game.hwnd || allMinimized, cloaked: false }));
       mockGetWindows.mockResolvedValue([game.hwnd, shown.hwnd].map((h) => ({ windowHandle: h, title: Promise.resolve(game.title) })));
       mockGetWindowTitleW.mockReturnValue(game.title);
@@ -208,6 +209,8 @@ describe("what is not refused, and which refusal comes first (#1067, /code-revie
         const r = body(await call());
         expect(r.code).not.toBe("WindowMinimized");
         expect(firstCall()?.[0]).toBe(shown.hwnd);
+        // No homing snapshot of the minimized twin's zeroed region (codex on #1072).
+        for (const [, region] of mockSaveSnapshot.mock.calls as Array<[string, { width: number }]>) expect(region.width).toBeGreaterThan(0);
       });
       it(`${name}: refused when every match is minimized`, async () => {
         twins(true);
