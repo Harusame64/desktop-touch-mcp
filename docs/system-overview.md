@@ -918,7 +918,7 @@ Unified scroll dispatcher that handles the cases where `scroll(action='to_elemen
 
 On the CDP path, `scrolled` compares the scroll offsets of the target's boxes and the window before and after; it is `true` with a warning when that cannot be read.
 
-`pageRatio` (0..1): normalised vertical position of the target element on the full page (0 = top, 1 = bottom). The page is the document when it scrolls; otherwise the outermost box holding the target that scrolls on y (body as its own scroll box, an app shell such as `#app{overflow:auto}`) (internal #437).
+`pageRatio` (0..1): normalised vertical position of the target element on the full page (0 = top, 1 = bottom). The page is, of the document and the boxes holding the target that scroll on y and show at least half the window's height (an app shell such as `#app{overflow:auto}`; body as its own scroll box, overflow:hidden included), the one with the most room to scroll (internal #437).
 
 **Scroll resolution priority:** `strategy:"auto"` (default) tries CDP → UIA → image in order, falling through on failure or no-op.
 
