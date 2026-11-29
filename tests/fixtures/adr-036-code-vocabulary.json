@@ -109,6 +109,7 @@
     "WindowBlockedByDialog",
     "WindowExcluded",
     "WindowFrozen",
+    "WindowMinimized",
     "WindowOnOtherDesktop",
     "WindowsTerminalTargetUnsafe",
     "WorkingMemoryNUpperBoundExceeded"

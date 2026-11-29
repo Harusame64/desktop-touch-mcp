@@ -666,6 +666,12 @@ const SUGGESTS: Record<string, string[]> = {
     "Nothing was read: the window's app is suspended by Windows, so UI Automation reads nothing from it and a capture would show its last frame, not what it shows now.",
     "Restore or show the window (focus_window, or the user brings it back), then read it again. Retrying while it stays minimised or hidden returns the same.",
   ],
+  // Public #1067 — `WindowMinimizedError` (`engine/window-minimized.ts`) declares this code.
+  WindowMinimized: [
+    "Nothing was captured: the window is minimized, so a capture is only its caption buttons and its controls are not where they would be reported.",
+    "Restore it with {tool:focus_window} (or {tool:window_dock}), then capture it again. Retrying while it stays minimized returns the same.",
+    "To read its controls without restoring it, {tool:desktop_discover} still reads UI Automation for apps that keep their tree while minimized (Chrome does).",
+  ],
   // internal #182. The value road wrote, UI Automation answered success, and the control's value
   // did not move — so nothing was written, and the caller must not read the refusal as "try harder
   // on the same control". Measured on a WinForms NumericUpDown: a keystroke fallback landed at the

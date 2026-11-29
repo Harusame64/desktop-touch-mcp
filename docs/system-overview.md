@@ -303,6 +303,8 @@ screenshot(diffMode=true)                → only the windows that changed (~160
 screenshot(dotByDot=true, windowTitle=X) → 1:1 WebP, no coord conversion
 ```
 
+A minimized target window is refused with `WindowMinimized` on the image, background, `text` and `ocr` roads: a capture of it is only its caption buttons, and its UI Automation tree is the caption buttons or the controls as they were before it was minimized (public #1067). Restore it with `focus_window` (or `window_dock`) first. `desktop_discover` is not refused: it still reads UI Automation for apps that keep their tree while minimized, such as Chrome.
+
 #### `screenshot(mode='background')`
 A capture of the window itself rather than of the screen, retained for back-compat and explicit selection. The default `mode='normal'` window-targeted route already uses PrintWindow; when PrintWindow returns no data or an all-black frame it tries the window's composition surface (WGC, for a window visible on the current desktop — not minimised or cloaked) and falls back to a BitBlt of the screen region last, so most callers no longer need this flag. Use it to capture the window itself — its composition surface, or PrintWindow when that is not available or comes back blank — without the BitBlt layer, when the target window is legitimately all-black (terminal / dark editor / video frame).
 - With `fullContent` (the default), a window visible on the current desktop (not minimised or cloaked) is captured from its composition surface (WGC) when it can be, and PrintWindow is the fallback; `fullContent=false` uses PrintWindow only.
