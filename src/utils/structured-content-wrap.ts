@@ -5,7 +5,7 @@
  * Only such a reply. MEASURED on Claude Code 2.1.332 (internal #440): when a reply has structuredContent, Claude Code
  * passes it to the model INSTEAD of the content. A short text with a large structuredContent showed the model the
  * structured part; a large text with a small one showed only the small one. So a reply with an image, prose, or more
- * than one block keeps no structuredContent (the model would lose the rest), and a reply that already has one keeps it.
+ * than one block gets no structuredContent (the model would lose the rest), and a reply that already has one keeps it.
  * Made at the outermost layer, after every wrapper that reshapes the text (envelope, narration, post), from the final
  * text, so the two are the same whichever the client passes. A client may still log or forward both: the JSON travels
  * twice on the wire.
