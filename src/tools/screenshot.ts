@@ -1225,8 +1225,8 @@ export const screenshotHandler = async (args: {
     } else {
       const result = await captureScreen(region, captureOpts);
       let dimensionText: string;
-      // Public #1068: as data, the origin the text gives (a region's corner), and the scale it states.
-      // A full-screen capture is the primary monitor, whose corner is (0, 0): "no origin offset", as the text says.
+      // Public #1068: as data, the origin the text gives (a region's corner), and the scale unrounded. A full-screen
+      // dot-by-dot capture is the primary monitor, whose corner is (0, 0) ("no origin offset", as the text says).
       const structuredOrigin = dotByDot ? (region ? { x: region.x, y: region.y } : { x: 0, y: 0 }) : null;
       if (dotByDot && region) {
         dimensionText = formatOriginText(region.x, region.y, result.width, result.height, result.scale);

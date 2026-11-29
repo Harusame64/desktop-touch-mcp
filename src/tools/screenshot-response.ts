@@ -131,8 +131,8 @@ export function buildImageResponse(opts: {
   meta?: Partial<CaptureMeta>;
   env?: NodeJS.ProcessEnv;
   /**
-   * Public #1068 — the capture's geometry as data (origin, scale, window, …), from the same values the text was made
-   * from. It goes into the content as one JSON text block `{"capture": {…}}` with the captureId / uri / size, so a
+   * Public #1068 — the capture's geometry as data (origin, scale, window, …), taken from the same values that the
+   * text is built from. It goes into the content as one JSON text block `{"capture": {…}}` with the captureId / uri / size, so a
    * script JSON.parses one block instead of regex-parsing the prose header. Not as structuredContent: Claude Code
    * shows structuredContent to the model INSTEAD of the content (measured, internal #440), which would hide the image
    * and the click instructions.

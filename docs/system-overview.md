@@ -133,7 +133,7 @@ Result<Vec<UiElement>> → napi Promise → JavaScript
 
 A reply that is one JSON text block also carries that object as `structuredContent` (public #1068), made from the final text, so a script can read the data without parsing text meant for the model.
 
-Other replies get no `structuredContent`: Claude Code passes `structuredContent` to the model instead of the content when a reply has one (measured), so an image, prose, or a second block would no longer reach the model. `screenshot`'s window, display, full-screen and `mode='background'` image replies carry the capture's geometry as one JSON text block in the content instead (`detail='som'`, `diffMode` frames and `scroll(action='capture')` do not yet):
+Other replies get no `structuredContent`. Claude Code (measured on 2.1.332) passes a reply's `structuredContent` to the model instead of its content, so an image, prose, or a second block would not reach the model. Image replies from `screenshot` (window, display, full screen and `mode='background'`) carry the capture's geometry as one JSON text block in the content instead; `detail='som'`, `diffMode` frames and `scroll(action='capture')` do not include it yet:
 
 ```json
 { "capture": { "width": 862, "height": 752, "mimeType": "image/webp", "captureId": "…", "uri": "screenshot://by-ref/…",
@@ -142,9 +142,9 @@ Other replies get no `structuredContent`: Claude Code passes `structuredContent`
   "captureSource": "printwindow" } }
 ```
 
-- `origin` is the origin the text gives, and `null` where it gives none. A full-screen capture is the primary monitor, at `(0, 0)`.
-- `scale` is `1` for a 1:1 dot-by-dot capture, below 1 when `dotByDotMaxDimension` downscaled it (screen = origin + image / scale; the JSON gives it unrounded, the text to 4 places), and `null` for a non-dot-by-dot one.
-- A mirrored reply carries its JSON twice, as text and as `structuredContent`. On Claude Code the model sees one of the two; a client that forwards both to its model pays for both.
+- `origin` is the coordinates the text gives, and `null` where it gives none. A full-screen dot-by-dot capture (the text says "no origin offset") is the primary monitor, at `(0, 0)`; a capture that is not dot-by-dot has `null`.
+- `scale` is `1` for a 1:1 dot-by-dot capture, less than 1 when `dotByDotMaxDimension` downscaled it (screen = origin + image / scale; unrounded in the JSON, rounded to 4 decimal places in the text), and `null` for a capture that is not dot-by-dot.
+- A reply that carries `structuredContent` sends its JSON twice, as text and as `structuredContent`. On Claude Code (as measured) the model sees one of the two; a client that forwards both to its model spends tokens on both.
 
 ---
 
