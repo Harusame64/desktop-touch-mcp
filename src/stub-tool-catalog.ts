@@ -2195,7 +2195,7 @@ export const STUB_TOOL_CATALOG: StubToolCatalogEntry[] = [
               "type": "string"
             },
             "path": {
-              "description": "file_contains: the file's absolute path. Lines written after fromOffset are matched against pattern (+regex); the first match comes back cut to 500 chars with the byte offset after it. Read-only, and it reads any file this server's account can read; a file not there yet is waited for.",
+              "description": "file_contains: the file's absolute path. Lines written after fromOffset are matched against pattern (+regex); the first match comes back cut to 500 chars with the byte offset after it. Read-only, and it reads any file this server's account can read; a file not there yet is waited for. Each look opens the file for a moment, so a writer that opens it exclusively (no sharing) can find it in use then.",
               "type": "string"
             },
             "fromOffset": {

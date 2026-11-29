@@ -108,7 +108,7 @@ export const waitUntilSchema = {
     by: z.enum(["text", "regex", "role", "ariaLabel"]).optional(),
     fromHwnd: z.string().optional(),     // for focus_changes — initial fg HWND as decimal string
     path: z.string().optional()
-      .describe("file_contains: the file's absolute path. Lines written after fromOffset are matched against pattern (+regex); the first match comes back cut to 500 chars with the byte offset after it. Read-only, and it reads any file this server's account can read; a file not there yet is waited for."),
+      .describe("file_contains: the file's absolute path. Lines written after fromOffset are matched against pattern (+regex); the first match comes back cut to 500 chars with the byte offset after it. Read-only, and it reads any file this server's account can read; a file not there yet is waited for. Each look opens the file for a moment, so a writer that opens it exclusively (no sharing) can find it in use then."),
     fromOffset: z.coerce.number().int().min(0).optional()
       .describe("file_contains: byte offset to read from. Default: the file's end when the wait starts (a NEW line). 0 searches what is already written; pass a previous answer's offset to go on from there."),
     pid: z.coerce.number().int().min(1).max(2147483647).optional()
