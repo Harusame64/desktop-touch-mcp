@@ -328,28 +328,28 @@
     },
     {
       "file": "src/tools/keyboard.ts",
-      "line": 3015,
+      "line": 3042,
       "tool": "keyboard:press",
       "errKind": "new-error",
       "contextShape": "object-plain"
     },
     {
       "file": "src/tools/keyboard.ts",
-      "line": 3118,
+      "line": 3145,
       "tool": "keyboard:press",
       "errKind": "new-error",
       "contextShape": "object-plain"
     },
     {
       "file": "src/tools/keyboard.ts",
-      "line": 3446,
+      "line": 3475,
       "tool": "keyboard:sequence",
       "errKind": "new-error",
       "contextShape": "none"
     },
     {
       "file": "src/tools/keyboard.ts",
-      "line": 3498,
+      "line": 3527,
       "tool": "keyboard:sequence",
       "errKind": "new-error",
       "contextShape": "object-plain"
