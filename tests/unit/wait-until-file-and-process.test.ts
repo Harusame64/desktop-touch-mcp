@@ -176,6 +176,21 @@ describe("wait_until(file_contains)", () => {
     expect(r.observed).toMatchObject({ matchedLine: "hit", offset: long.length + 5 });
   });
 
+  it("does not take the rest of a let-go long line for a line of its own", async () => {
+    const f = join(dir, "oneline.json");
+    writeFileSync(f, "x".repeat(2 << 20) + "ready\nready\n");
+    const r = await wait("file_contains", { path: f, pattern: "^ready$", regex: true, fromOffset: 0 }, 3000);
+    expect(r.observed).toMatchObject({ matchedLine: "ready", offset: (2 << 20) + 12 });
+  });
+
+  it("waits for the header of a log empty when the wait starts, so a UTF-16LE mark written later is read", async () => {
+    const f = join(dir, "late16.log");
+    writeFileSync(f, "");
+    later(100, () => appendFileSync(f, Buffer.from([0xff])));
+    later(200, () => appendFileSync(f, Buffer.concat([Buffer.from([0xfe]), Buffer.from("ready\n", "utf16le")])));
+    expect((await wait("file_contains", { path: f, pattern: "ready" })).observed?.matchedLine).toBe("ready");
+  });
+
   it.each([
     [{ pattern: "x" }, "target.path and target.pattern"],
     [{ path: "relative.log", pattern: "x" }, "absolute path"],

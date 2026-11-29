@@ -567,6 +567,8 @@ function probeFileContains(path: string, matcher: { test(s: string): boolean }, 
   let lineStart = 0;        // byte offset where `carry` starts
   let carry = Buffer.alloc(0);
   let lastTail: string | null = null;
+  /** After a line too long to keep was let go of: the rest of it, up to its newline, is not a line of its own. */
+  let skipping = false;
   let enc: "utf8" | "utf16le" | null = null;
   let identity = "";
   /** The last bytes read before `offset`: a file rewritten in place (same inode, truncated and written again) no longer has them there. */
@@ -583,7 +585,7 @@ function probeFileContains(path: string, matcher: { test(s: string): boolean }, 
     }
     return b.indexOf(0x0a, from);
   };
-  const reset = () => { offset = 0; lineStart = 0; carry = Buffer.alloc(0); lastTail = null; enc = null; anchor = Buffer.alloc(0); };
+  const reset = () => { offset = 0; lineStart = 0; carry = Buffer.alloc(0); lastTail = null; enc = null; anchor = Buffer.alloc(0); skipping = false; };
   return async () => {
     // Opened first and asked through the handle, so what is measured is what is read (CodeQL js/file-system-race).
     let fh;
@@ -617,7 +619,11 @@ function probeFileContains(path: string, matcher: { test(s: string): boolean }, 
       if (enc === null) {
         const head = Buffer.alloc(3);
         const { bytesRead } = await fh.read(head, 0, 3, 0);
-        enc = bytesRead >= 2 && head[0] === 0xff && head[1] === 0xfe ? "utf16le" : "utf8";
+        // Decided only once the header can be read whole (codex on #1071): a log empty when the wait starts may yet
+        // open with a UTF-16LE mark, and a UTF-8 mark may arrive in two writes.
+        const undecided = bytesRead < 2 || (bytesRead < 3 && head[0] === 0xef && head[1] === 0xbb);
+        if (undecided) { write(look, { why: "no_match", offset: lineStart }); return null; }
+        enc = head[0] === 0xff && head[1] === 0xfe ? "utf16le" : "utf8";
         const bom = enc === "utf16le" ? 2 : bytesRead === 3 && head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0;
         if (offset < bom) { offset = bom; lineStart = bom; }
       }
@@ -631,7 +637,14 @@ function probeFileContains(path: string, matcher: { test(s: string): boolean }, 
         anchor = Buffer.from(Buffer.concat([anchor, buf.subarray(0, bytesRead)]).subarray(-64));
         let b = Buffer.concat([carry, buf.subarray(0, bytesRead)]);
         let from = 0;
-        for (let nl = newlineAt(b, 0); nl >= 0; nl = newlineAt(b, from)) {
+        if (skipping) {
+          // The rest of a let-go line (codex on #1071: its suffix "ready" is not a line "ready").
+          const nl = newlineAt(b, 0);
+          if (nl < 0) { lineStart += b.length; carry = Buffer.alloc(0); continue; }
+          from = nl + (enc === "utf16le" ? 2 : 1);
+          skipping = false;
+        }
+        for (let nl = newlineAt(b, from); nl >= 0; nl = newlineAt(b, from)) {
           const width = enc === "utf16le" ? 2 : 1;
           const line = decode(b.subarray(from, nl));
           const end = lineStart + nl + width;
@@ -640,7 +653,7 @@ function probeFileContains(path: string, matcher: { test(s: string): boolean }, 
         }
         lineStart += from;
         b = b.subarray(from);
-        if (b.length > MAX_CARRY) { lineStart += b.length; b = Buffer.alloc(0); }
+        if (b.length > MAX_CARRY) { lineStart += b.length; b = Buffer.alloc(0); skipping = true; }
         carry = Buffer.from(b);
       }
       size = st.size;
