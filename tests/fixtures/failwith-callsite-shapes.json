@@ -223,21 +223,21 @@
     },
     {
       "file": "src/tools/desktop-state.ts",
-      "line": 897,
+      "line": 898,
       "tool": "desktop_state",
       "errKind": "identifier",
       "contextShape": "none"
     },
     {
       "file": "src/tools/desktop-state.ts",
-      "line": 912,
+      "line": 913,
       "tool": "get_history",
       "errKind": "identifier",
       "contextShape": "none"
     },
     {
       "file": "src/tools/desktop-state.ts",
-      "line": 937,
+      "line": 980,
       "tool": "get_document_state",
       "errKind": "identifier",
       "contextShape": "none"

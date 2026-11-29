@@ -936,7 +936,7 @@ scroll(action='smart')({target: 'readme section', windowTitle: 'MyApp', strategy
 scroll(action='smart')({target: '#footer-nav'})  # detects and compensates automatically
 ```
 
-`pageRatio` is also emitted per-element by `browser_overview`, from the element's centre, against the same page (`src/tools/_page-frame-js.ts`).
+`pageRatio` is also emitted per-element by `browser_overview`, from the element's centre, against the same page (`src/tools/_page-frame-js.ts`). `desktop_state` `includeDocument` keeps `scroll` as the document's and adds `pageScroll {box, y, maxY}` when the content at the window's centre scrolls in such a box instead (an overflow:hidden box only once scrolled; internal #439).
 
 ---
 
