@@ -828,6 +828,7 @@ export const mouseClickHandler = async ({
     } else if (isAutoGuardEnabled()) {
       const descriptor: import("./_action-guard.js").ActionTargetDescriptor = {
         kind: "coordinate", x: tx, y: ty, windowTitle: effectiveTitle,
+        ...(fromCapture?.pinned !== undefined && { hwnd: fromCapture.pinned }),
       };
       const ag = await runActionGuard({
         toolName: "mouse_click", actionKind: "mouseClick", descriptor, clickCoordinates: { x: tx, y: ty },
@@ -1079,6 +1080,7 @@ export const mouseDragHandler = async ({
     } else if (isAutoGuardEnabled()) {
       const descriptor: import("./_action-guard.js").ActionTargetDescriptor = {
         kind: "coordinate", x: tsx, y: tsy, windowTitle: effectiveTitle,
+        ...(fromCapture?.pinned !== undefined && { hwnd: fromCapture.pinned }),
       };
       const ag = await runActionGuard({
         toolName: "mouse_drag", actionKind: "mouseDrag", descriptor, clickCoordinates: { x: tsx, y: tsy },

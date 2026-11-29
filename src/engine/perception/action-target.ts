@@ -73,7 +73,15 @@ export type ActionTargetDescriptor =
       urlIncludes?: string;
       titleIncludes?: string;
     }
-  | { kind: "coordinate"; x: number; y: number; windowTitle?: string };
+  | {
+      kind: "coordinate"; x: number; y: number; windowTitle?: string;
+      /**
+       * Public #1070 — the window a capture-based click is aimed at, by handle (`mouse_click({captureId})`). The
+       * OS hit test is checked against it directly: the window list leaves untitled windows out, so neither it nor
+       * the rectangle fallback can find one.
+       */
+      hwnd?: bigint;
+    };
 
 export type AutoGuardStatus =
   | "ok"
@@ -539,12 +547,58 @@ export function windowTakingPointAt(x: number, y: number): CachedWindow | "exclu
   return findContainingWindowFresh(x, y);
 }
 
+/**
+ * Public #1070 (codex on #1077) — the point against the window a capture-based click is aimed at. The window that
+ * takes the point (the OS hit test, its root) is that window, or one of the same process (a popup it opened: delivered
+ * with a warning, as the title hint does) — or another window, which would take the press: refused. Undefined when
+ * the hit test cannot be asked, and the ordinary path answers.
+ */
+function resolvePinnedPoint(
+  pinned: bigint,
+  x: number,
+  y: number,
+  windowTitle: string | undefined,
+  actionKind: ActionKind,
+): ResolveActionTargetResult | undefined {
+  const at = win32.windowFromPoint?.(x, y);
+  if (at === undefined) return undefined;
+  const warnings: string[] = [];
+  if (at === null) {
+    warnings.push(`no window takes the point (${x},${y})`);
+    return { lens: null, localStore: null, identity: null, candidates: 0, warnings };
+  }
+  if (win32.isExcludedWindowHandle?.(at.root)) {
+    warnings.push(`point (${x},${y}) is over a window this server does not act on`);
+    return { lens: null, localStore: null, identity: null, candidates: 0, warnings };
+  }
+  const root = at.root;
+  const title = win32.getWindowTitleW(root);
+  if (root !== pinned) {
+    const pid = win32.getWindowProcessId(root);
+    if (pid === 0 || pid !== win32.getWindowProcessId(pinned)) {
+      const capturedTitle = win32.getWindowTitleW(pinned);
+      warnings.push(`point (${x},${y}) is over "${title}", not over the captured window "${capturedTitle}"`);
+      return {
+        lens: null, localStore: null, identity: null, candidates: 1, warnings,
+        titleMismatch: { requested: windowTitle || capturedTitle, resolved: title, kind: "different_window" },
+      };
+    }
+    warnings.push(`point (${x},${y}) is over "${title}", a window of the captured window's process — proceeding (owned dialog / popup)`);
+  }
+  return buildWindowLensResult(String(root), title, normalizeTitle(title), actionKind, 1, warnings, handleObservationKey(root));
+}
+
 async function resolveCoordinateTarget(
   descriptor: Extract<ActionTargetDescriptor, { kind: "coordinate" }>,
   actionKind: ActionKind
 ): Promise<ResolveActionTargetResult> {
   const { x, y, windowTitle } = descriptor;
   const warnings: string[] = [];
+
+  if (descriptor.hwnd !== undefined) {
+    const pinned = resolvePinnedPoint(descriptor.hwnd, x, y, windowTitle, actionKind);
+    if (pinned) return pinned;
+  }
 
   // The OS hit test first, then the window cache (`windowTakingPointAt`). A cache miss re-enumerates
   // once rather than reporting "target not found" for a window that is simply not in the cache right
