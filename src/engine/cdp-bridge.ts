@@ -1980,6 +1980,167 @@ export async function getScrollAncestorsCdp(
   }
 }
 
+/** An overflow:hidden box that holds the target and can scroll it (internal #437). */
+export interface HiddenScroller {
+  /** 'div#box', or 'body' / 'html' for the page. */
+  box: string;
+  /** box: an element; body: body as its own scroll box; page: the window, locked by html's or body's overflow. */
+  kind: "box" | "body" | "page";
+  /** The axis on which none of the target is in its view (y first). */
+  axis: "y" | "x";
+  /** The overflow value that stops it ('hidden', or 'clip' for a window locked by clip). */
+  value: string;
+}
+
+/**
+ * internal #437 — the overflow:hidden boxes that would have to scroll to show the target (`blocking`): none of it is in
+ * their view on an axis they have room on. A person usually cannot scroll them.
+ *
+ * MEASURED on main a27fbd8e / 50f2e356 (mac, and win2 through the MCP tool): the refusal used to fire on any
+ * overflow:hidden ancestor. Every story title on news.ycombinator.com sits in `td.title {overflow:hidden}`, whose
+ * scrollHeight equals its clientHeight, and was refused while on screen. Meanwhile a page locked by
+ * `html,body{overflow:hidden}` (an open dialog does this) was scrolled with no word, though neither wheel nor PageDown
+ * moved it. So a box counts only when it has room to scroll on a hidden axis, and the window counts when html's or
+ * body's overflow locks it. Each is judged by where the auto scrollers below it would bring the target, not where it
+ * sits now. A box does not count for a target pinned to the window (position:fixed, offsetParent null)
+ * on the way up: scrolling it does not move the target.
+ */
+export async function findHiddenScrollersCdp(
+  selector: string,
+  tabId: string | null = null,
+  port = DEFAULT_CDP_PORT,
+  /** The block alignment the caller asked for: where an auto scroller puts the target on y. */
+  align: "start" | "center" | "end" | "nearest" = "center",
+  /** expandHidden: the caller keeps its alignment on a locked page (smart-scroll asks 'nearest' only without it). */
+  allowHidden = false,
+): Promise<{ blocking: HiddenScroller[]; pageLocked: boolean }> {
+  const expr = `
+(function() {
+  const sel = ${jsLiteral(selector)};
+  const asked = ${jsLiteral(align)}, allowHidden = ${allowHidden ? "true" : "false"};
+  const none = { blocking: [], pageLocked: false };
+  if (sel === 'body' || sel === 'html') return none;
+  const el = document.querySelector(sel);
+  if (!el) return none;
+  // No box (display:none): nothing here can tell; the final read answers it (clipCheck 'no-box').
+  if (el.getClientRects().length === 0) return none;
+  const get = function(proto, name) { return Object.getOwnPropertyDescriptor(proto, name).get; };
+  const pn = get(Node.prototype, 'parentNode'), host = get(ShadowRoot.prototype, 'host');
+  const sH = get(Element.prototype, 'scrollHeight'), cH = get(Element.prototype, 'clientHeight');
+  const sW = get(Element.prototype, 'scrollWidth'), cW = get(Element.prototype, 'clientWidth');
+  const cT = get(Element.prototype, 'clientTop'), cL = get(Element.prototype, 'clientLeft');
+  const oP = get(HTMLElement.prototype, 'offsetParent'), rectOf = Element.prototype.getBoundingClientRect;
+  // A slotted child is held by its slot's boxes in the shadow tree, not by the host's light-DOM parent (/code-review).
+  const slotOf = get(Element.prototype, 'assignedSlot');
+  const up = function(n) {
+    const s = slotOf.call(n);
+    if (s) return s;
+    const p = pn.call(n);
+    return p instanceof ShadowRoot ? host.call(p) : p instanceof Element ? p : null;
+  };
+  // Through the prototypes' getters: a form's control named tagName, id or classList shadows the form's own.
+  const tagOf = get(Element.prototype, 'tagName'), idOf = get(Element.prototype, 'id'), clsOf = get(Element.prototype, 'classList');
+  const path = function(n) {
+    const tag = tagOf.call(n).toLowerCase(), id = idOf.call(n), cls = clsOf.call(n);
+    return id ? tag + '#' + id : tag + (cls.length ? '.' + Array.from(cls).slice(0, 2).join('.') : '');
+  };
+  // r: where the target can be brought by the auto scrollers already passed on the way up. Each one could bring it to
+  // the nearest place inside its view, so a box or the window above is judged by that place, not by where the target
+  // sits now (/code-review: a target 3000px down an #app{overflow:auto} under a locked page is #app's to show).
+  const t0 = rectOf.call(el);
+  let r = { top: t0.top, bottom: t0.bottom, left: t0.left, right: t0.right };
+  // An auto scroller moves a target not all in its view to where the alignment asks (x is always 'nearest').
+  const clampAxis = function(lo, hi, vlo, vhi, how) {
+    const len = Math.min(hi - lo, vhi - vlo);
+    if (lo >= vlo && hi <= vhi) return [lo, hi];
+    if (how === 'start') return [vlo, vlo + len];
+    if (how === 'end') return [vhi - len, vhi];
+    if (how === 'center') { const m = (vlo + vhi) / 2; return [m - len / 2, m + len / 2]; }
+    return lo < vlo ? [vlo, vlo + len] : [vhi - len, vhi];
+  };
+  const out = { blocking: [], pageLocked: false };
+  // Refused only when it is plainly out of reach: on an axis the box can scroll, none of the target is in its view.
+  // Part of it shown (an ellipsis link, a row cut by the edge) is let through and scrolled as before: foreseeing where
+  // scrollIntoView puts it to the pixel took three /code-review rounds of new edges (the user chose this, #437).
+  // A box with no height or width (an empty anchor, an hr) is inside when its edge is (/code-review).
+  const outside = function(lo, hi, vlo, vhi) {
+    if (hi - lo <= 0) return lo < vlo || lo > vhi;
+    return Math.min(hi, vhi) - Math.max(lo, vlo) <= 0;
+  };
+  const judge = function(name, kind, room, view, values) {
+    if (!room.y && !room.x) return;
+    const y = room.y && outside(r.top, r.bottom, view.top, view.bottom);
+    const x = room.x && outside(r.left, r.right, view.left, view.right);
+    if (y || x) out.blocking.push({ box: name, kind: kind, axis: y ? 'y' : 'x', value: values ? (y ? values.y : values.x) : 'hidden' });
+  };
+  // client sizes are in the box's own units; under a transform:scale its rect is not (/code-review).
+  const oH = get(HTMLElement.prototype, 'offsetHeight'), oW = get(HTMLElement.prototype, 'offsetWidth');
+  const boxView = function(n) {
+    const b = rectOf.call(n), h = n instanceof HTMLElement ? oH.call(n) : 0, w = n instanceof HTMLElement ? oW.call(n) : 0;
+    const ky = h > 0 ? b.height / h : 1, kx = w > 0 ? b.width / w : 1;
+    const top = b.top + cT.call(n) * ky, left = b.left + cL.call(n) * kx;
+    return { top: top, bottom: top + cH.call(n) * ky, left: left, right: left + cW.call(n) * kx };
+  };
+  const roomOf = function(n, cs) {
+    return { y: cs.overflowY === 'hidden' && sH.call(n) - cH.call(n) > 1, x: cs.overflowX === 'hidden' && sW.call(n) - cW.call(n) > 1 };
+  };
+  const scrolls = function(v) { return v === 'auto' || v === 'scroll' || v === 'overlay'; };
+  const html = document.documentElement, body = document.body;
+  const hs = getComputedStyle(html), bs = body ? getComputedStyle(body) : hs, se = document.scrollingElement;
+  const vis = function(cs) { return cs.overflowX === 'visible' && cs.overflowY === 'visible'; };
+  // The window takes html's overflow, or body's when html's is visible.
+  const src = vis(hs) ? bs : hs, lock = function(v) { return v === 'hidden' || v === 'clip'; };
+  // The window cannot be scrolled up or down by a person: the caller then aligns 'nearest' so a target it shows stays
+  // put, and the auto scrollers below are judged by that alignment (/code-review: they were judged by 'center').
+  out.pageLocked = !!se && lock(src.overflowY) && sH.call(se) - cH.call(se) > 1;
+  const align = !allowHidden && out.pageLocked ? 'nearest' : asked;
+  let pinned = false, steps = 0;
+  for (let n = el; n && n !== html && n !== body && steps++ < 10000; n = up(n)) {
+    const cs = getComputedStyle(n);
+    if (n !== el) {
+      // Per axis: overflow-y:hidden with overflow-x:auto cannot be scrolled up or down by a person either.
+      if (cs.overflowY === 'hidden' || cs.overflowX === 'hidden') judge(path(n), 'box', roomOf(n, cs), boxView(n));
+      const sy = scrolls(cs.overflowY) && sH.call(n) - cH.call(n) > 1, sx = scrolls(cs.overflowX) && sW.call(n) - cW.call(n) > 1;
+      if (sy || sx) {
+        const v = boxView(n);
+        if (sy) { const c = clampAxis(r.top, r.bottom, v.top, v.bottom, align); r = { top: c[0], bottom: c[1], left: r.left, right: r.right }; }
+        if (sx) { const c = clampAxis(r.left, r.right, v.left, v.right, 'nearest'); r = { top: r.top, bottom: r.bottom, left: c[0], right: c[1] }; }
+      }
+    }
+    // Pinned to the window: no box above it carries it (#436 tells the window by offsetParent null). The pinned box
+    // itself is judged first: a fixed drawer with overflow:hidden still holds the target (/code-review).
+    if (cs.position === 'fixed' && n instanceof HTMLElement && oP.call(n) === null) { pinned = true; break; }
+  }
+  // A target pinned to the window is not moved by it, locked or not: no 'nearest' for it (win2 on #1063: a target in a
+  // fixed dialog was told the scroll aligned 'nearest' for the locked page, which changed nothing).
+  if (pinned) out.pageLocked = false;
+  if (pinned || !body) return out;
+  // body is its own scroll box when html's overflow is not visible (so body's does not go to the window) and body's
+  // is not either. In quirks mode body is then not the scrolling element; when it is, it scrolls the window.
+  if (!vis(hs) && !vis(bs) && se !== body) {
+    if (bs.overflowY === 'hidden' || bs.overflowX === 'hidden') judge('body', 'body', roomOf(body, bs), boxView(body));
+    const sy = scrolls(bs.overflowY) && sH.call(body) - cH.call(body) > 1, sx = scrolls(bs.overflowX) && sW.call(body) - cW.call(body) > 1;
+    if (sy || sx) {
+      const v = boxView(body);
+      if (sy) { const c = clampAxis(r.top, r.bottom, v.top, v.bottom, align); r = { top: c[0], bottom: c[1], left: r.left, right: r.right }; }
+      if (sx) { const c = clampAxis(r.left, r.right, v.left, v.right, 'nearest'); r = { top: r.top, bottom: r.bottom, left: c[0], right: c[1] }; }
+    }
+  }
+  if (se && (lock(src.overflowY) || lock(src.overflowX))) {
+    judge(vis(hs) ? 'body' : 'html', 'page',
+      { y: lock(src.overflowY) && sH.call(se) - cH.call(se) > 1, x: lock(src.overflowX) && sW.call(se) - cW.call(se) > 1 },
+      { top: 0, bottom: innerHeight, left: 0, right: innerWidth }, { y: src.overflowY, x: src.overflowX });
+  }
+  return out;
+})()`;
+  // No catch: a read that fails must not read as "nothing hidden in the way" and scroll on this road. The handler then
+  // tries its next road (UIA, image) when it has a windowTitle, which has no overflow:hidden check: UIA's ScrollPattern
+  // can move a hidden box. That road is taken only when this read fails, as it was before #437.
+  const r = await evaluateInTab(expr, tabId, port) as { blocking: HiddenScroller[]; pageLocked: boolean } | null;
+  if (!r || !Array.isArray(r.blocking) || typeof r.pageLocked !== "boolean") throw new Error("hidden-scroller read returned no answer");
+  return r;
+}
+
 /**
  * Set the scrollTop / scrollLeft of the element matching the selector.
  */
@@ -2098,8 +2259,17 @@ export async function clearCoverBandCdp(
     const t = rectOf.call(b).top + b.clientTop;
     return { top: t, bottom: t + b.clientHeight };
   };
+  // A window locked by html's or body's overflow:hidden (an open dialog does this) has no room unless the caller allowed
+  // it: a person cannot scroll it (internal #437).
+  const visAll = function(cs) { return cs.overflowX === 'visible' && cs.overflowY === 'visible'; };
+  const hcs = getComputedStyle(document.documentElement), bcs = document.body ? getComputedStyle(document.body) : hcs;
+  const lockY = (visAll(hcs) ? bcs : hcs).overflowY;
+  const rootLocked = !${allowHidden ? "true" : "false"} && (lockY === 'hidden' || lockY === 'clip');
   // Clearing a top band moves the content down (scroll up), a bottom band the other way.
-  const roomOf = function(b, side) { return side === 'top' ? b.scrollTop : b.scrollHeight - b.clientHeight - b.scrollTop; };
+  const roomOf = function(b, side) {
+    if (b === root && rootLocked) return 0;
+    return side === 'top' ? b.scrollTop : b.scrollHeight - b.clientHeight - b.scrollTop;
+  };
   // A band sits at the top or bottom edge of a box that scrolls the target (the window for a site's bar, a scroller for
   // a bar inside it) and is shorter than half of what that box shows. A popover in the middle of the window, a fixed
   // child of a transformed box, or a full-window veil is not one. Of the boxes it sits at the edge of, the first that

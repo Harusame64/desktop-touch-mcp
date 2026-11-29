@@ -102,7 +102,8 @@ describe.skipIf(!CHROME_AVAILABLE)("expandHidden scrolls inside an overflow:hidd
     const topBefore = await scrollTopOf("locked");
     const r = await scroll("#lrow-45", false);
     expect(r.ok).toBe(false);
-    expect(r.error).toMatch(/OverflowHiddenAncestor/);
+    expect(r.code).toBe("OverflowHiddenAncestor");
+    expect(r.error).toContain("'div#locked' has overflow:hidden and the target is outside its view");
     expect(await scrollTopOf("locked")).toBe(topBefore);
     expect(await evaluateInTab(`document.getElementById('locked').style.cssText`, null, PORT)).toBe(before);
   });

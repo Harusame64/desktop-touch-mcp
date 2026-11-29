@@ -210,9 +210,9 @@ const SUGGESTS: Record<string, string[]> = {
     "Verify the target is actually a scrollable container",
   ],
   OverflowHiddenAncestor: [
-    "A parent element has overflow:hidden which silently swallows scroll input",
-    "Pass expandHidden:true to scroll inside it anyway (the page's CSS is not changed)",
-    "Or click an expand/collapse control on the page to reveal the content first",
+    "An overflow:hidden box, or a page locked by html/body overflow:hidden, would have to scroll to show the target; a person could not scroll it",
+    "If a dialog, menu or drawer is open, close it first; or use the page's own control (a next or expand button, a tab) to reveal the content",
+    "Pass expandHidden:true to scroll anyway (the page's CSS is not changed)",
   ],
   VirtualScrollExhausted: [
     "The virtualised list did not reach the target after retryCount attempts",

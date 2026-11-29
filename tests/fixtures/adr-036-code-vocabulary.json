@@ -134,6 +134,7 @@
     "KeyLockerNoSuchBinding",
     "KeyLockerSshUnresolved",
     "NavigateFailed",
+    "OverflowHiddenAncestor",
     "PermissionRequired",
     "ScopeNotFound",
     "ScrollNotDelivered",

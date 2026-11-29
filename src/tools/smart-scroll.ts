@@ -5,6 +5,7 @@ import {
   getScrollAncestorsCdp,
   setScrollPositionCdp,
   clearCoverBandCdp,
+  findHiddenScrollersCdp,
   scrollVirtualListCdp,
   resolveTabId,
 } from "../engine/cdp-bridge.js";
@@ -84,7 +85,7 @@ export const smartScrollSchema = {
     "Total row count in a virtualised list. Required when virtualIndex is set."
   ),
   expandHidden: coercedBooleanWithDefault(false).describe(
-    "Scroll the target into view even inside overflow:hidden ancestors (refused by default: such content may be hidden on purpose). The page's CSS is not changed."
+    "Scroll even when an overflow:hidden box, or a page locked by html/body overflow:hidden (an open dialog does this), would have to move to show the target (refused by default: a person cannot scroll it). The page's CSS is not changed."
   ),
   hint: z.enum(["above", "below", "left", "right"]).optional().describe(
     "Scroll direction hint for binary-search (image path). Seeds lo/hi bounds to reduce attempts."
@@ -180,13 +181,35 @@ async function tryCdp(params: {
     const { ancestors, warnings: ancWarn } = await getScrollAncestorsCdp(target, tab, port, maxDepth);
     warnings.push(...ancWarn);
 
-    // Overflow:hidden check
-    const hiddenAncestors = ancestors.filter(a => a.isHidden);
-    if (hiddenAncestors.length > 0 && !expandHidden) {
-      return failWith(
-        `OverflowHiddenAncestor: '${hiddenAncestors[0]?.cssSelectorPath}' has overflow:hidden`,
-        "scroll(action='smart')",
-        { target, expandHidden }
+    // Overflow:hidden check (internal #437): refused only when none of the target is in the view of a hidden box with
+    // room, of body as the page's own scroll box, or of a locked window, so one of them would have to scroll. A box that holds it without clipping it (news.ycombinator.com's td.title) is not in
+    // the way; a page locked by html's or body's overflow:hidden is, though the ancestor walk above skips body and html.
+    // The answer says which box, and what the caller can do next.
+    const hidden = await findHiddenScrollersCdp(target, tab, port, inline, expandHidden);
+    const inTheWay = hidden.blocking[0];
+    if (inTheWay && !expandHidden) {
+      const lockedPage = inTheWay.kind === "page" && inTheWay.axis === "y";
+      return failCode(
+        "OverflowHiddenAncestor",
+        lockedPage
+          ? `The page cannot scroll ('${inTheWay.box}' has overflow:${inTheWay.value}), and the target is outside the window. A person usually could not scroll to it either.`
+          : inTheWay.kind === "page"
+            ? `The page cannot scroll sideways ('${inTheWay.box}' has overflow-x:${inTheWay.value}), and the target is off to the side. A person usually could not scroll to it either.`
+            : inTheWay.kind === "body"
+              ? `'body' has overflow:hidden and is the box that scrolls this page; the target is outside its view, so it would have to scroll. A person usually could not scroll it.`
+              : `'${inTheWay.box}' has overflow:hidden and the target is outside its view, so it would have to scroll. A person usually could not scroll it.`,
+        {
+          suggest: lockedPage
+            ? [
+                "An open dialog, menu or drawer often locks the page like this: if one is open, close it first, then scroll again",
+                "Pass expandHidden:true to scroll the page anyway (the page's CSS is not changed)",
+              ]
+            : [
+                "Use the page's own control that brings it into view (a next or expand button, a tab), then scroll again",
+                `Or pass expandHidden:true to scroll inside '${inTheWay.box}' anyway (the page's CSS is not changed)`,
+              ],
+          context: { target, expandHidden, box: inTheWay.box, boxKind: inTheWay.kind, axis: inTheWay.axis },
+        },
       );
     }
 
@@ -198,12 +221,17 @@ async function tryCdp(params: {
     // for the scroll instead was worse (/code-review): an inline overflow-y or !important came back wrong,
     // Windows' classic scrollbars rewrapped the layout the answer was read in, and two calls in one tab undid
     // each other's changes.
-    if (expandHidden && hiddenAncestors.length > 0) {
+    if (expandHidden && hidden.blocking.length > 0) {
       // Said as the permission it is, not as a scroll done: nothing here measures whether the hidden box moved (a
       // box of height 0 does not), and the virtual-list road does not run scrollIntoView (/code-review).
-      const names = hiddenAncestors.map((a) => `'${a.cssSelectorPath}'`).join(", ");
+      const names = hidden.blocking.map((h) => `'${h.box}'`).join(", ");
       warnings.push(`expandHidden: scrolling allowed inside overflow:hidden ancestor(s) ${names}; the page's CSS is not changed`);
     }
+
+    // On a page locked up and down (an open dialog), a centring scrollIntoView would move the window for a target it
+    // already shows. 'nearest' leaves it where it is, and still scrolls the auto boxes that hold the target.
+    const block = !expandHidden && hidden.pageLocked ? "nearest" : inline;
+    if (block !== inline) warnings.push(`Aligned 'nearest' instead of '${inline}': the page is locked by overflow:hidden, and a '${inline}' scroll would move it`);
 
     // Read before anything below scrolls: `scrolled` in the answer compares it with a read after (internal #433).
     const offsetsBefore = await readHolderOffsets(target, tab, port);
@@ -220,7 +248,8 @@ async function tryCdp(params: {
       }
     } else {
       // Layer-by-layer: outer → inner ancestors, then final scrollIntoView
-      for (const ancestor of ancestors.filter(a => !a.isHidden)) {
+      // An axis set to overflow:hidden is not scrolled here without expandHidden, though its other axis is auto (#437).
+      for (const ancestor of ancestors.filter(a => !a.isHidden && (expandHidden || a.overflowY !== "hidden"))) {
         // Calculate desired scrollTop so the element ends up at `inline` position
         const targetScrollTop = Math.max(0, ancestor.scrollTop + (ancestor.scrollHeight - ancestor.clientHeight) * 0.5);
         await setScrollPositionCdp(ancestor.cssSelectorPath, targetScrollTop, ancestor.scrollLeft, tab, port);
@@ -246,7 +275,7 @@ async function tryCdp(params: {
     : document.querySelector(target);
   if (!el) return { ok: false, error: isRoot ? 'No scrolling element' : 'Element not found' };
   if (!isRoot) {
-    el.scrollIntoView({ block: ${JSON.stringify(inline)}, inline: 'nearest', behavior: 'instant' });
+    el.scrollIntoView({ block: ${JSON.stringify(block)}, inline: 'nearest', behavior: 'instant' });
   }
   const r = el.getBoundingClientRect();
   return { ok: true, viewportTop: Math.round(r.top), viewportBottom: Math.round(r.bottom) };

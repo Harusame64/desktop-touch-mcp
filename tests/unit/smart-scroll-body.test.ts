@@ -26,6 +26,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const evaluateInTabMock = vi.fn();
 const getScrollAncestorsCdpMock = vi.fn();
 const clearCoverBandCdpMock = vi.fn();
+const findHiddenScrollersCdpMock = vi.fn();
 const setScrollPositionCdpMock = vi.fn();
 const scrollVirtualListCdpMock = vi.fn();
 
@@ -33,6 +34,7 @@ vi.mock("../../src/engine/cdp-bridge.js", () => ({
   evaluateInTab: evaluateInTabMock,
   getScrollAncestorsCdp: getScrollAncestorsCdpMock,
   clearCoverBandCdp: clearCoverBandCdpMock,
+  findHiddenScrollersCdp: findHiddenScrollersCdpMock,
   setScrollPositionCdp: setScrollPositionCdpMock,
   scrollVirtualListCdp: scrollVirtualListCdpMock,
   // The Chrome path resolves its tab once before the steps (internal #423); no browser runs here.
@@ -100,6 +102,7 @@ describe("smart-scroll target='body' — ADR-018 Phase 3 / §5 R3 fix", () => {
 
     getScrollAncestorsCdpMock.mockResolvedValue({ ancestors: [], warnings: [] });
     clearCoverBandCdpMock.mockResolvedValue({ covered: false });
+    findHiddenScrollersCdpMock.mockReset().mockResolvedValue({ blocking: [], pageLocked: false });
 
     // The CDP path issues 4 evaluateInTab calls when ancestors is empty: the offsets read for `scrolled`, scrollExpr,
     // finalState, and the offsets read again (internal #433). The band check has its own mock. The mock returns
@@ -197,6 +200,7 @@ describe("smart-scroll answers from where the target ended and what moved — in
     evaluateInTabMock.mockReset();
     getScrollAncestorsCdpMock.mockReset().mockResolvedValue({ ancestors: [], warnings: [] });
     clearCoverBandCdpMock.mockReset().mockResolvedValue({ covered: false });
+    findHiddenScrollersCdpMock.mockReset().mockResolvedValue({ blocking: [], pageLocked: false });
     scrollVirtualListCdpMock.mockReset();
   });
 
@@ -257,5 +261,100 @@ describe("smart-scroll answers from where the target ended and what moved — in
     const r = await run("[data-index='40']", { virtualIndex: 40, virtualTotal: 1000 });
     expect(r.code).toBe("TargetOutOfView");
     expect(r.error).toContain("only the virtual list was scrolled");
+  });
+});
+
+/**
+ * internal #437 — the overflow:hidden refusal answers which box is in the way and what to do next, before anything
+ * scrolls. The e2e file runs the page side in Chrome.
+ */
+describe("smart-scroll refuses only a hidden box in the way, and says what to do — internal #437", () => {
+  const sent: string[] = [];
+  beforeEach(() => {
+    sent.length = 0;
+    evaluateInTabMock.mockReset().mockImplementation((expr: string) => {
+      sent.push(expr);
+      if (expr.includes("assignedSlot")) return Promise.resolve([0, 0, 0, 0]);
+      if (expr.includes("viewportTop")) return Promise.resolve({ ok: true, viewportTop: 0, viewportBottom: 10 });
+      if (expr.includes("clipCheck")) return Promise.resolve({ viewportPosition: "in-view", pageRatio: 0.5, clipped: false, clipCheck: "asked" });
+      return Promise.resolve(undefined);
+    });
+    getScrollAncestorsCdpMock.mockReset().mockResolvedValue({ ancestors: [], warnings: [] });
+    clearCoverBandCdpMock.mockReset().mockResolvedValue({ covered: false });
+    findHiddenScrollersCdpMock.mockReset().mockResolvedValue({ blocking: [], pageLocked: false });
+  });
+  const run = async (extra: Record<string, unknown> = {}) =>
+    JSON.parse(((await smartScrollHandler({ ...baseParams, target: "#t", ...extra } as never)) as { content: { text: string }[] }).content[0]!.text);
+  const scrollExpr = () => sent.find((e) => e.includes("viewportTop") && e.includes("scrollIntoView")) ?? "";
+
+  it("a locked page is refused before anything scrolls, and the answer says to close a dialog or pass expandHidden", async () => {
+    findHiddenScrollersCdpMock.mockResolvedValue({ blocking: [{ box: "body", kind: "page", axis: "y", value: "hidden" }], pageLocked: false });
+    const r = await run();
+    expect(r.code).toBe("OverflowHiddenAncestor");
+    expect(r.error).toContain("The page cannot scroll ('body' has overflow:hidden)");
+    expect(r.suggest[0]).toMatch(/dialog, menu or drawer.*close it first/);
+    expect(r.suggest[1]).toMatch(/expandHidden:true to scroll the page/);
+    expect(r.context).toMatchObject({ box: "body", boxKind: "page" });
+    expect(scrollExpr()).toBe("");
+  });
+
+  it("a box in the way is named, with expandHidden and the page's own control as the next steps", async () => {
+    findHiddenScrollersCdpMock.mockResolvedValue({ blocking: [{ box: "div#box", kind: "box", axis: "y", value: "hidden" }], pageLocked: false });
+    const r = await run();
+    expect(r.code).toBe("OverflowHiddenAncestor");
+    expect(r.error).toContain("'div#box' has overflow:hidden and the target is outside its view, so it would have to scroll");
+    expect(r.suggest[0]).toMatch(/page's own control.*next or expand button/);
+    expect(r.suggest[1]).toContain("expandHidden:true to scroll inside 'div#box'");
+    expect(scrollExpr()).toBe("");
+  });
+
+  it("body as the page's own scroll box has its own line", async () => {
+    findHiddenScrollersCdpMock.mockResolvedValue({ blocking: [{ box: "body", kind: "body", axis: "y", value: "hidden" }], pageLocked: false });
+    expect((await run()).error).toContain("'body' has overflow:hidden and is the box that scrolls this page");
+  });
+
+  it("expandHidden scrolls, centred, and says inside which box it was allowed", async () => {
+    findHiddenScrollersCdpMock.mockResolvedValue({ blocking: [{ box: "div#box", kind: "box", axis: "y", value: "hidden" }], pageLocked: false });
+    const r = await run({ expandHidden: true });
+    expect(r.ok).toBe(true);
+    expect(r.warnings).toContainEqual(expect.stringContaining("expandHidden: scrolling allowed inside overflow:hidden ancestor(s) 'div#box'"));
+    expect(scrollExpr()).toContain(`block: "center"`);
+  });
+
+
+
+  it("a page locked only sideways is not called locked, and no dialog is named", async () => {
+    findHiddenScrollersCdpMock.mockResolvedValue({ blocking: [{ box: "body", kind: "page", axis: "x", value: "hidden" }], pageLocked: false });
+    const r = await run();
+    expect(r.error).toContain("cannot scroll sideways ('body' has overflow-x:hidden)");
+    expect(r.suggest.join(" ")).not.toMatch(/dialog/);
+  });
+
+
+
+  it("a locked page that shows the target is scrolled 'nearest', and the answer says so", async () => {
+    findHiddenScrollersCdpMock.mockResolvedValue({ blocking: [], pageLocked: true });
+    const r = await run();
+    expect(r.ok).toBe(true);
+    expect(scrollExpr()).toContain(`block: "nearest"`);
+    expect(r.warnings).toContainEqual(expect.stringContaining("Aligned 'nearest' instead of 'center'"));
+  });
+
+  it("an unlocked page keeps the asked alignment", async () => {
+    expect((await run()).ok).toBe(true);
+    expect(scrollExpr()).toContain(`block: "center"`);
+  });
+
+  it("with expandHidden a locked page keeps the asked alignment", async () => {
+    findHiddenScrollersCdpMock.mockResolvedValue({ blocking: [], pageLocked: true });
+    expect((await run({ expandHidden: true })).ok).toBe(true);
+    expect(scrollExpr()).toContain(`block: "center"`);
+  });
+
+  it("a read that fails is not taken as nothing in the way", async () => {
+    findHiddenScrollersCdpMock.mockRejectedValue(new Error("hidden-scroller read returned no answer"));
+    const r = await run();
+    expect(r.ok).toBe(false);
+    expect(scrollExpr()).toBe("");
   });
 });
