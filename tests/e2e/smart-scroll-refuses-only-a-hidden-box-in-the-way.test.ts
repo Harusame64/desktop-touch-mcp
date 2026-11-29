@@ -67,8 +67,8 @@ describe.skipIf(!CHROME_AVAILABLE)("smart scroll refuses only a hidden box in th
     ["a page locked by html{overflow:hidden}", S("html{overflow:hidden}") + F + T + F, "html", /The page cannot scroll \('html'/, /close it first/],
     ["body as the page's own box, html and body hidden (#437's page)", S("html,body{overflow:hidden;height:100%}") + F + T + F, "body", /'body' has overflow:hidden and is the box that scrolls/, /expandHidden:true to scroll inside 'body'/],
     ["body with overflow-y:hidden and overflow-x:auto", S("html,body{height:100%}html{overflow:hidden}body{overflow-y:hidden;overflow-x:auto}") + F + T + F, "body", /'body' has overflow:hidden/, /expandHidden:true/],
-    ["a 300px box with overflow-y:hidden and overflow-x:auto", S("") + `<div id="box" style="height:300px;overflow-y:hidden;overflow-x:auto">${F}${T}</div>`, "div#box", /'div#box' has overflow:hidden and would have to scroll/, /expandHidden:true/],
-    ["a 300px hidden box that hides the target", S("") + `<div id="box" style="height:300px;overflow:hidden">${F}${T}</div>`, "div#box", /'div#box' has overflow:hidden and would have to scroll/, /expandHidden:true to scroll inside 'div#box'/],
+    ["a 300px box with overflow-y:hidden and overflow-x:auto", S("") + `<div id="box" style="height:300px;overflow-y:hidden;overflow-x:auto">${F}${T}</div>`, "div#box", /'div#box' has overflow:hidden and the target is outside its view/, /expandHidden:true/],
+    ["a 300px hidden box that hides the target", S("") + `<div id="box" style="height:300px;overflow:hidden">${F}${T}</div>`, "div#box", /'div#box' has overflow:hidden and the target is outside its view/, /expandHidden:true to scroll inside 'div#box'/],
   ];
   for (const [name, html, box, error, suggest] of refused) {
     it(`refuses ${name}, names '${box}', says what to do next, and moves nothing`, async () => {
@@ -150,28 +150,23 @@ describe.skipIf(!CHROME_AVAILABLE)("smart scroll refuses only a hidden box in th
     expect(w.top).toBeLessThan(w.innerHeight);
   });
 
-  it("scrolls the page but not a hidden box with room that already shows all of the target", async () => {
+  it("lets through a hidden box with room that already shows all of the target", async () => {
     await load(S("") + F + `<div id="box" style="height:300px;overflow:hidden">${T}${F}</div>` + F);
-    const r = await scroll();
-    expect(r.ok).toBe(true);
-    const w = await where();
-    expect(w.box).toBe(0);
-    expect(w.top).toBeGreaterThanOrEqual(0);
-    expect(w.top).toBeLessThan(w.innerHeight);
-  });
-
-  it("leaves alone an overflow-y:hidden, overflow-x:auto box that already shows the target", async () => {
-    // The layer step used to set every non-hidden ancestor to the middle of its room, this one too (its x is auto).
-    // The target sits 100px down the box, so the scroll after it could not put the box back at 0.
-    await load(S("") + F + `<div id="box" style="height:300px;overflow-y:hidden;overflow-x:auto"><div style="height:100px"></div>${T}${F}</div>` + F);
     expect((await scroll()).ok).toBe(true);
     const w = await where();
-    expect(w.box).toBe(0);
     expect(w.top).toBeGreaterThanOrEqual(0);
     expect(w.top).toBeLessThan(w.innerHeight);
   });
 
-  // ── /code-review on the first draft ────────────────────────────────────────────────────────────────────────────
+  it("does not move an overflow-y:hidden, overflow-x:auto box to its middle before the scroll", async () => {
+    // The layer step used to set every non-hidden ancestor to the middle of its room, this one too (its x is auto),
+    // which put a target it showed out of its view.
+    await load(S("") + F + `<div id="box" style="height:300px;overflow-y:hidden;overflow-x:auto"><div style="height:100px"></div>${T}${F}</div>` + F);
+    expect((await scroll()).ok).toBe(true);
+    expect((await where()).box).toBeLessThan(150);
+  });
+
+  // ── /code-review rounds ────────────────────────────────────────────────────────────────────────────
   it("lets through an app shell whose locked page has a little room (body's default margin), as #app can show it", async () => {
     await load(`<!doctype html><style>html,body{overflow:hidden;height:100%}#app{height:100%;overflow:auto}</style><div id="app">${F}${T}${F}</div>`);
     expect((await scroll()).ok).toBe(true);
@@ -185,12 +180,9 @@ describe.skipIf(!CHROME_AVAILABLE)("smart scroll refuses only a hidden box in th
     expect(await scroll()).toMatchObject({ ok: true, scrolled: false });
   });
 
-  it("refuses a target cut by a locked window's bottom edge, saying part of it is shown", async () => {
+  it("lets through a target cut by a locked window's bottom edge: part of it is shown", async () => {
     await load(S("body{overflow:hidden}") + `<div style="height:calc(100vh - 20px)"></div>` + T + F);
-    const r = await scroll();
-    expect(r.code).toBe("OverflowHiddenAncestor");
-    expect(String(r.error)).toContain("only part of the target is in the window");
-    expect((await where()).scrollY).toBe(0);
+    expect((await scroll()).ok).toBe(true);
   });
 
   it("keeps the asked centring on a page that hides only sideways overflow", async () => {
@@ -225,7 +217,7 @@ describe.skipIf(!CHROME_AVAILABLE)("smart scroll refuses only a hidden box in th
       r.innerHTML = '<div id="sbox" style="height:200px;overflow:hidden"><slot></slot></div>'; return 1; })()`, null, PORT);
     const r = await scroll();
     expect(r.code).toBe("OverflowHiddenAncestor");
-    expect(String(r.error)).toContain("'div#sbox' has overflow:hidden and would have to scroll");
+    expect(String(r.error)).toContain("'div#sbox' has overflow:hidden and the target is outside its view");
     expect(await evaluateInTab(`document.querySelector('my-list').shadowRoot.querySelector('#sbox').scrollTop`, null, PORT)).toBe(0);
   });
 
@@ -236,18 +228,6 @@ describe.skipIf(!CHROME_AVAILABLE)("smart scroll refuses only a hidden box in th
     expect(((r.warnings as string[] | undefined) ?? []).join(" ")).not.toContain("could not be read");
   });
 
-  it("puts everything back and refuses when the scroll moved a hidden box the check did not foresee", async () => {
-    // #box shows only the middle of #a, which is taller than it. Centred in #a the target would fall inside #box's
-    // view, so the check lets it through and asks for 'nearest'; 'nearest' puts it at #a's bottom edge, outside
-    // #box's view, and scrollIntoView scrolls #box as well.
-    await load(S("") + `<div id="box" style="height:300px;overflow:hidden"><div id="a" style="height:600px;overflow:auto">${F}${T}</div><div style="height:600px"></div></div>`);
-    await evaluateInTab(`document.querySelector('#box').scrollTop = 150; 1`, null, PORT);
-    const r = await scroll();
-    expect(r.code).toBe("OverflowHiddenAncestor");
-    expect(String(r.error)).toContain("It was put back");
-    expect((r.context as Record<string, unknown>).putBack).toBe(true);
-    expect(await evaluateInTab(`[document.querySelector('#box').scrollTop, document.querySelector('#a').scrollTop]`, null, PORT)).toEqual([150, 0]);
-  });
 
   it("does not scroll a locked page to clear a band over the target", async () => {
     await load(S("body{overflow:hidden}#bar{position:fixed;top:0;left:0;right:0;height:60px;background:#333}") + `<div id="bar"></div><div style="height:100px"></div>${T}${F}`);

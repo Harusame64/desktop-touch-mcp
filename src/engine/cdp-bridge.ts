@@ -1986,25 +1986,23 @@ export interface HiddenScroller {
   box: string;
   /** box: an element; body: body as its own scroll box; page: the window, locked by html's or body's overflow. */
   kind: "box" | "body" | "page";
-  /** blocking: the axis it would have to scroll on (y first), and whether part of the target or none is shown. */
-  axis?: "y" | "x";
-  shown?: "part" | "none";
-  /** blocking: the overflow value that stops it ('hidden', or 'clip' for a window locked by clip). */
-  value?: string;
-  /** showing: whether it has room on y, so a vertical scrollIntoView could move it. */
-  roomY?: boolean;
+  /** The axis on which none of the target is in its view (y first). */
+  axis: "y" | "x";
+  /** The overflow value that stops it ('hidden', or 'clip' for a window locked by clip). */
+  value: string;
 }
 
 /**
- * internal #437 — the overflow:hidden boxes that would have to scroll to show the target (`blocking`), and those that
- * could scroll but already show all of it (`showing`). A person cannot scroll either kind.
+ * internal #437 — the overflow:hidden boxes that would have to scroll to show the target (`blocking`): none of it is in
+ * their view on an axis they have room on. A person usually cannot scroll them.
  *
  * MEASURED on main a27fbd8e / 50f2e356 (mac, and win2 through the MCP tool): the refusal used to fire on any
  * overflow:hidden ancestor. Every story title on news.ycombinator.com sits in `td.title {overflow:hidden}`, whose
  * scrollHeight equals its clientHeight, and was refused while on screen. Meanwhile a page locked by
  * `html,body{overflow:hidden}` (an open dialog does this) was scrolled with no word, though neither wheel nor PageDown
  * moved it. So a box counts only when it has room to scroll on a hidden axis, and the window counts when html's or
- * body's overflow locks it. A box does not count for a target pinned to the window (position:fixed, offsetParent null)
+ * body's overflow locks it. Each is judged by where the auto scrollers below it would bring the target, not where it
+ * sits now. A box does not count for a target pinned to the window (position:fixed, offsetParent null)
  * on the way up: scrolling it does not move the target.
  */
 export async function findHiddenScrollersCdp(
@@ -2013,12 +2011,12 @@ export async function findHiddenScrollersCdp(
   port = DEFAULT_CDP_PORT,
   /** The block alignment scrollIntoView will be asked for: where an auto scroller puts the target on y. */
   align: "start" | "center" | "end" | "nearest" = "center",
-): Promise<{ blocking: HiddenScroller[]; showing: HiddenScroller[] }> {
+): Promise<{ blocking: HiddenScroller[]; pageLocked: boolean }> {
   const expr = `
 (function() {
   const sel = ${jsLiteral(selector)};
   const align = ${jsLiteral(align)};
-  const none = { blocking: [], showing: [] };
+  const none = { blocking: [], pageLocked: false };
   if (sel === 'body' || sel === 'html') return none;
   const el = document.querySelector(sel);
   if (!el) return none;
@@ -2056,21 +2054,16 @@ export async function findHiddenScrollersCdp(
     if (how === 'center') { const m = (vlo + vhi) / 2; return [m - len / 2, m + len / 2]; }
     return lo < vlo ? [vlo, vlo + len] : [vhi - len, vhi];
   };
-  const out = { blocking: [], showing: [] };
-  // Per axis the box can scroll: the target is shown when all of it is in the box's view, or it covers the whole view
-  // (a target taller than the window). Part of it shown still needs the box to move (scrollIntoView would).
-  const stateOf = function(lo, hi, vlo, vhi) {
-    if (lo >= vlo - 1 && hi <= vhi + 1) return 'shown';
-    if (lo <= vlo + 1 && hi >= vhi - 1) return 'shown';
-    return Math.min(hi, vhi) - Math.max(lo, vlo) > 0 ? 'part' : 'none';
-  };
+  const out = { blocking: [], pageLocked: false };
+  // Refused only when it is plainly out of reach: on an axis the box can scroll, none of the target is in its view.
+  // Part of it shown (an ellipsis link, a row cut by the edge) is let through and scrolled as before: foreseeing where
+  // scrollIntoView puts it to the pixel took three /code-review rounds of new edges (the user chose this, #437).
+  const outside = function(lo, hi, vlo, vhi) { return Math.min(hi, vhi) - Math.max(lo, vlo) <= 0; };
   const judge = function(name, kind, room, view) {
     if (!room.y && !room.x) return;
-    const y = room.y ? stateOf(r.top, r.bottom, view.top, view.bottom) : 'shown';
-    const x = room.x ? stateOf(r.left, r.right, view.left, view.right) : 'shown';
-    if (y === 'shown' && x === 'shown') { out.showing.push({ box: name, kind: kind, roomY: room.y }); return; }
-    const axis = y !== 'shown' ? 'y' : 'x';
-    out.blocking.push({ box: name, kind: kind, axis: axis, shown: axis === 'y' ? y : x, value: kind === 'page' ? pageValue : 'hidden' });
+    const y = room.y && outside(r.top, r.bottom, view.top, view.bottom);
+    const x = room.x && outside(r.left, r.right, view.left, view.right);
+    if (y || x) out.blocking.push({ box: name, kind: kind, axis: y ? 'y' : 'x', value: kind === 'page' ? pageValue : 'hidden' });
   };
   const boxView = function(n) {
     const b = rectOf.call(n), top = b.top + cT.call(n), left = b.left + cL.call(n);
@@ -2117,6 +2110,8 @@ export async function findHiddenScrollersCdp(
   let pageValue = null;
   if (se && (lock(src.overflowY) || lock(src.overflowX))) {
     pageValue = lock(src.overflowY) ? src.overflowY : src.overflowX;
+    // The window cannot be scrolled up or down by a person: the caller aligns 'nearest' so a target it shows stays put.
+    out.pageLocked = lock(src.overflowY) && sH.call(se) - cH.call(se) > 1;
     judge(vis(hs) ? 'body' : 'html', 'page',
       { y: lock(src.overflowY) && sH.call(se) - cH.call(se) > 1, x: lock(src.overflowX) && sW.call(se) - cW.call(se) > 1 },
       { top: 0, bottom: innerHeight, left: 0, right: innerWidth });
@@ -2126,8 +2121,8 @@ export async function findHiddenScrollersCdp(
   // No catch: a read that fails must not read as "nothing hidden in the way" and scroll on this road. The handler then
   // tries its next road (UIA, image) when it has a windowTitle: those move the page by wheel, as a person does, and a
   // locked page does not move for them (win2, #437).
-  const r = await evaluateInTab(expr, tabId, port) as { blocking: HiddenScroller[]; showing: HiddenScroller[] } | null;
-  if (!r || !Array.isArray(r.blocking) || !Array.isArray(r.showing)) throw new Error("hidden-scroller read returned no answer");
+  const r = await evaluateInTab(expr, tabId, port) as { blocking: HiddenScroller[]; pageLocked: boolean } | null;
+  if (!r || !Array.isArray(r.blocking) || typeof r.pageLocked !== "boolean") throw new Error("hidden-scroller read returned no answer");
   return r;
 }
 
