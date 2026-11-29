@@ -85,7 +85,7 @@ export function buildImageBlocks(opts: {
   meta?: Partial<CaptureMeta>;
   env?: NodeJS.ProcessEnv;
   describe?: (info: { width: number; height: number; mimeType: string; bytes: number }) => string;
-}): { blocks: ContentBlock[]; warning?: string } {
+}): { blocks: ContentBlock[]; warning?: string; captureId?: string; uri?: string } {
   const { base64, mimeType, width, height, wantInline, meta, env, describe } = opts;
   const inlineBlock: ContentBlock = { type: "image", data: base64, mimeType };
 
@@ -106,7 +106,7 @@ export function buildImageBlocks(opts: {
     description: (describe ?? defaultDescribe)(info),
   };
 
-  return { blocks: wantInline ? [inlineBlock, link] : [link] };
+  return { blocks: wantInline ? [inlineBlock, link] : [link], captureId: persisted.captureId, uri: persisted.uri };
 }
 
 /**
@@ -130,10 +130,21 @@ export function buildImageResponse(opts: {
   textBlocks: string[];
   meta?: Partial<CaptureMeta>;
   env?: NodeJS.ProcessEnv;
+  /**
+   * Public #1068 — the capture's geometry as data (origin, scale, window, …), from the same values the text was made
+   * from. It goes into the content as one JSON text block `{"capture": {…}}` with the captureId / uri / size, so a
+   * script JSON.parses one block instead of regex-parsing the prose header. Not as structuredContent: Claude Code
+   * shows structuredContent to the model INSTEAD of the content (measured, internal #440), which would hide the image
+   * and the click instructions.
+   */
+  structured?: Record<string, unknown>;
 }): ToolResult {
-  const { textBlocks, ...blockOpts } = opts;
-  const { blocks, warning } = buildImageBlocks(blockOpts);
+  const { textBlocks, structured, ...blockOpts } = opts;
+  const { blocks, warning, captureId, uri } = buildImageBlocks(blockOpts);
   const texts: ContentBlock[] = textBlocks.map((t) => ({ type: "text", text: t }));
+  if (structured) {
+    texts.push({ type: "text", text: captureBlockText({ width: opts.width, height: opts.height, mimeType: opts.mimeType, captureId, uri, structured }) });
+  }
 
   if (warning) {
     return {
@@ -145,4 +156,19 @@ export function buildImageResponse(opts: {
     };
   }
   return { content: [...blocks, ...texts] };
+}
+
+/** Public #1068 — the `{"capture": {…}}` JSON text block of an image reply: size, captureId / uri, then the geometry. */
+export function captureBlockText(c: {
+  width: number; height: number; mimeType: string; captureId?: string; uri?: string; structured: Record<string, unknown>;
+}): string {
+  return JSON.stringify({
+    capture: {
+      width: c.width,
+      height: c.height,
+      mimeType: c.mimeType,
+      ...(c.captureId !== undefined && { captureId: c.captureId, uri: c.uri }),
+      ...c.structured,
+    },
+  });
 }

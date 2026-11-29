@@ -54,6 +54,7 @@ import {
   wrapHandlerArgWithTiming,
 } from "./engine/diagnostic-log.js";
 import { wrapHandlerArgWithCallId, logTopologySnapshot } from "./tools/_resolve-log.js";
+import { wrapHandlerArgWithStructuredContent } from "./utils/structured-content-wrap.js";
 import { startCpuWatchdog } from "./engine/diagnostic-watchdog.js";
 import { SERVER_VERSION } from "./version.js";
 import { resolveV2Activation } from "./tools/desktop-activation.js";
@@ -259,13 +260,14 @@ function createMcpServer(opts: { canAsk: boolean }): McpServer {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (s as any).tool = function (...toolArgs: any[]) {
     return _originalTool(
-      ...wrapHandlerArgWithAsk(
+      // Public #1068: outermost, so structuredContent mirrors the final reply.
+      ...wrapHandlerArgWithStructuredContent(wrapHandlerArgWithAsk(
         wrapHandlerArgWithCallId(
           wrapHandlerArgWithTiming(wrapHandlerArg(toolArgs, checkFailsafe)),
         ),
         s,
         opts.canAsk,
-      ),
+      )),
     );
   };
 
@@ -274,13 +276,14 @@ function createMcpServer(opts: { canAsk: boolean }): McpServer {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (s as any).registerTool = function (...toolArgs: any[]) {
     return _originalRegisterTool(
-      ...wrapHandlerArgWithAsk(
+      // Public #1068: outermost, so structuredContent mirrors the final reply.
+      ...wrapHandlerArgWithStructuredContent(wrapHandlerArgWithAsk(
         wrapHandlerArgWithCallId(
           wrapHandlerArgWithTiming(wrapHandlerArg(toolArgs, checkFailsafe)),
         ),
         s,
         opts.canAsk,
-      ),
+      )),
     );
   };
 
@@ -870,5 +873,4 @@ if (useHttp) {
 void autoDockFromEnv().catch((err) => {
   console.error("[desktop-touch] auto-dock error:", err);
 });
-
 

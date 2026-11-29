@@ -129,6 +129,25 @@ Result<Vec<UiElement>> → napi Promise → JavaScript
 
 ---
 
+## Structured replies (`structuredContent`)
+
+A reply that is one JSON text block also carries that object as `structuredContent` (public #1068), made from the final text, so a script can read the data without parsing text meant for the model.
+
+Other replies get no `structuredContent`: Claude Code passes `structuredContent` to the model instead of the content when a reply has one (measured), so an image, prose, or a second block would no longer reach the model. `screenshot`'s window, display, full-screen and `mode='background'` image replies carry the capture's geometry as one JSON text block in the content instead (`detail='som'`, `diffMode` frames and `scroll(action='capture')` do not yet):
+
+```json
+{ "capture": { "width": 862, "height": 752, "mimeType": "image/webp", "captureId": "…", "uri": "screenshot://by-ref/…",
+  "dotByDot": true, "origin": { "x": 100, "y": 80 }, "scale": 1,
+  "window": { "hwnd": "4242", "title": "Ruffle - game.swf", "rect": { "x": 100, "y": 80, "width": 862, "height": 752 } },
+  "captureSource": "printwindow" } }
+```
+
+- `origin` is the origin the text gives, and `null` where it gives none. A full-screen capture is the primary monitor, at `(0, 0)`.
+- `scale` is `1` for a 1:1 dot-by-dot capture, below 1 when `dotByDotMaxDimension` downscaled it (screen = origin + image / scale; the JSON gives it unrounded, the text to 4 places), and `null` for a non-dot-by-dot one.
+- A mirrored reply carries its JSON twice, as text and as `structuredContent`. On Claude Code the model sees one of the two; a client that forwards both to its model pays for both.
+
+---
+
 ## Action response shape (the `post` block)
 
 Every action tool (`mouse_click`, `keyboard(action='press')`, `click_element`, …) returns a `post` block on success.

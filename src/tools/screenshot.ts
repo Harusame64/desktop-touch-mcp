@@ -18,7 +18,7 @@ import { CHROMIUM_TITLE_RE } from "./workspace.js";
 import { computeViewportPosition } from "../utils/viewport-position.js";
 import { ok, buildDesc } from "./_types.js";
 import type { ToolResult } from "./_types.js";
-import { buildImageResponse, buildImageBlocks, pngDimensions } from "./screenshot-response.js";
+import { buildImageResponse, buildImageBlocks, pngDimensions, captureBlockText } from "./screenshot-response.js";
 import { failWith, failArgs } from "./_errors.js";
 import { coercedBooleanWithDefault } from "./_coerce.js";
 import {
@@ -1019,6 +1019,8 @@ export const screenshotHandler = async (args: {
       // an explicit hwnd.
       let targetHwnd: bigint | null = resolvedWin?.hwnd ?? null;
       let windowRegion: { x: number; y: number; width: number; height: number } | undefined;
+      // Public #1068 (/code-review): the captured window's own title, not the text searched for.
+      let capturedTitle: string | null = null;
       if (targetHwnd !== null && resolvedWin) {
         // The handle's window, untitled included. One that cannot be placed is not swapped for a window
         // found by title (gate 2 on #963): the answer is that the named window was not found.
@@ -1027,6 +1029,7 @@ export const screenshotHandler = async (args: {
           return failWith(`WindowNotFound: no visible window with hwnd "${String(targetHwnd)}"`, "screenshot");
         }
         windowRegion = { ...named.region };
+        capturedTitle = named.title;
       }
       if (!windowRegion && effectiveTitle) {
         const wins = enumWindowsInZOrder();
@@ -1034,6 +1037,7 @@ export const screenshotHandler = async (args: {
         if (match) {
           targetHwnd = match.hwnd;
           windowRegion = { x: match.region.x, y: match.region.y, width: match.region.width, height: match.region.height };
+          capturedTitle = match.title;
         }
       }
       if (!windowRegion || targetHwnd === null) {
@@ -1151,6 +1155,8 @@ export const screenshotHandler = async (args: {
       const rescueFrame = result.source === "wgc"
         ? capturedFrameRect(targetHwnd, result.source, windowRegion, cropForCapture ? undefined : { width: result.width, height: result.height })
         : null;
+      // Public #1068: the origin the text gives, as data (null where it gives none), and the scale unrounded.
+      let structuredOrigin: { x: number; y: number } | null = null;
       if (dotByDot && result.source === "wgc" && !rescueFrame) {
         dimensionText =
           `Screenshot (dot-by-dot): ${result.width}x${result.height}px | no screen origin: this frame came from the ` +
@@ -1159,6 +1165,7 @@ export const screenshotHandler = async (args: {
         const ox = rescueFrame ? rescueFrame.x + (cropForCapture?.x ?? 0) : originX;
         const oy = rescueFrame ? rescueFrame.y + (cropForCapture?.y ?? 0) : originY;
         dimensionText = formatOriginText(ox, oy, result.width, result.height, result.scale);
+        structuredOrigin = { x: ox, y: oy };
       } else {
         const scaleNote = (region && (region.width !== captureRegion.width || region.height !== captureRegion.height))
           ? ` [region clamped to window bounds]`
@@ -1177,6 +1184,13 @@ export const screenshotHandler = async (args: {
         wantInline: confirmImage || dotByDot,
         textBlocks: [dimensionText, JSON.stringify({ hints: captureHints })],
         meta: { tag: effectiveTitle },
+        structured: {
+          dotByDot,
+          origin: structuredOrigin,
+          scale: dotByDot ? (result.scale ?? 1) : null,
+          window: { hwnd: String(targetHwnd), title: capturedTitle, rect: windowRegion },
+          captureSource: result.source,
+        },
       });
     } else if (displayId !== undefined) {
       const monitors = enumMonitors();
@@ -1201,10 +1215,19 @@ export const screenshotHandler = async (args: {
         wantInline: confirmImage || dotByDot,
         textBlocks: [dimensionText],
         meta: { tag: `display-${displayId}` },
+        structured: {
+          dotByDot,
+          origin: dotByDot ? { x: mon.bounds.x, y: mon.bounds.y } : null,
+          scale: dotByDot ? (result.scale ?? 1) : null,
+          displayId,
+        },
       });
     } else {
       const result = await captureScreen(region, captureOpts);
       let dimensionText: string;
+      // Public #1068: as data, the origin the text gives (a region's corner), and the scale it states.
+      // A full-screen capture is the primary monitor, whose corner is (0, 0): "no origin offset", as the text says.
+      const structuredOrigin = dotByDot ? (region ? { x: region.x, y: region.y } : { x: 0, y: 0 }) : null;
       if (dotByDot && region) {
         dimensionText = formatOriginText(region.x, region.y, result.width, result.height, result.scale);
       } else if (dotByDot) {
@@ -1223,6 +1246,11 @@ export const screenshotHandler = async (args: {
         wantInline: confirmImage || dotByDot,
         textBlocks: [dimensionText],
         meta: { tag: "fullscreen" },
+        structured: {
+          dotByDot,
+          origin: structuredOrigin,
+          scale: dotByDot ? (result.scale ?? 1) : null,
+        },
       });
     }
   } catch (err) {
@@ -1364,6 +1392,7 @@ export const screenshotBgHandler = async ({
         )
       : windowScreenRegion;
     let originPrinted = false;
+    let structuredOrigin: { x: number; y: number } | null = null;
     if (dotByDot && frame) {
       originPrinted = true;
       // Compute screen-space origin: the frame's corner + region offset (both in physical pixels).
@@ -1373,6 +1402,7 @@ export const screenshotBgHandler = async ({
       const originX = frame.x + regionOffsetX;
       const originY = frame.y + regionOffsetY;
       dimensionText = formatOriginText(originX, originY, result.width, result.height, result.scale);
+      structuredOrigin = { x: originX, y: originY };
       if (region) {
         dimensionText += ` [sub-crop applied: (${region.x},${region.y}) ${region.width}x${region.height} image-local]`;
       }
@@ -1397,7 +1427,7 @@ export const screenshotBgHandler = async ({
     // ADR-026 §3 / §2.2(c) exception: mode='background' keeps the inline image
     // (passing mode='background' IS the pixel request → wantInline=true) AND
     // additionally persists + attaches a by-ref link so re-viewing later is cheap.
-    const { blocks, warning } = buildImageBlocks({
+    const { blocks, warning, captureId, uri } = buildImageBlocks({
       base64: result.base64,
       mimeType: result.mimeType,
       width: result.width,
@@ -1434,6 +1464,20 @@ export const screenshotBgHandler = async ({
         ...blocks,
         { type: "text" as const, text: dimensionText },
         ...(allBgWarnings.length > 0 ? [{ type: "text" as const, text: JSON.stringify({ hints: { ...(captureBlocked ? { captureBlocked: true } : {}), warnings: allBgWarnings } }) }] : []),
+        // Public #1068: the capture's geometry as one JSON block, from the values the text was made from.
+        {
+          type: "text" as const,
+          text: captureBlockText({
+            width: result.width, height: result.height, mimeType: result.mimeType, captureId, uri,
+            structured: {
+              dotByDot,
+              origin: structuredOrigin,
+              scale: dotByDot ? (result.scale ?? 1) : null,
+              window: { hwnd: String(hwnd), title: foundTitle || effectiveTitle, rect: windowScreenRegion },
+              captureSource: result.source,
+            },
+          }),
+        },
       ],
     };
   } catch (err) {
