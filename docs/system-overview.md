@@ -433,7 +433,10 @@ Key combos.
 keyboard(action='press')(keys="ctrl+c")
 keyboard(action='press')(keys="alt+f4")
 keyboard(action='press')(keys="ctrl+shift+s")
+keyboard(action='press')(keys="space", holdMs=400)   # a long press, e.g. a charged jump
 ```
+
+In the foreground the keys stay down at least 80 ms by default (about 80–110 ms in practice: the wait rounds up to the 15.6 ms timer tick), about a person's keypress (people hold a key 80–150 ms, Dhakal et al., CHI 2018), before they are released. A game that reads key state once per frame needs a hold of about one frame: measured over 20 runs, 80 ms was seen every time at 12 fps (a frame is 83.3 ms), 40 ms at 24 fps. `holdMs` (0–1000) sets it per call; it applies to the foreground road only; when `holdMs` is passed and the background road is taken, `hints.warnings` says the hold was not applied. A hold made this way does not auto-repeat.
 
 #### `keyboard(action='sequence')`
 Runs ordered key steps inside a single keyboard lock — use it for Alt+letter / letter-mnemonic chains (e.g. classic menu navigation) where an intermediate tool call between presses would close the menu. The steps execute atomically so the menu state survives across the chord.

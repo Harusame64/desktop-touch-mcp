@@ -584,10 +584,11 @@ describe("ADR-038 M2 — with the check neutered, the fixtures reach the sink", 
 
   it("A3 (press) reaches the key sink once the check is neutered", async () => {
     await withCheckNeutered(async ({ keyboardPressHandler: mutated }) => {
-      mockPressKey.mockClear();
+      mockRawDown.mockClear();
       const r = body(await mutated(PRESS_NO_DESTINATION));
       expect(r.ok).toBe(true);
-      expect(mockPressKey).toHaveBeenCalledTimes(1);
+      // Public #1066: the foreground press goes down inside one keyboard lock, through the raw primitive.
+      expect(mockRawDown).toHaveBeenCalledTimes(1);
     });
   });
 

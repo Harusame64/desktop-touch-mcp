@@ -47,6 +47,9 @@ vi.mock("../../src/engine/uia-bridge.js", () => ({
 
 vi.mock("../../src/engine/nutjs.js", () => ({
   keyboard: { pressKey: vi.fn(), releaseKey: vi.fn() },
+  // Public #1066: the foreground press goes down and up inside one keyboard lock, through the raw primitives.
+  rawKeyboard: { pressKeyDown: vi.fn(async () => {}), pressKeyUp: vi.fn(async () => {}) },
+  withKeyboardLock: (fn: () => Promise<unknown>) => fn(),
 }));
 
 /** Which channel `foreground_flash` resolves to; wm_char posts without taking the foreground. */

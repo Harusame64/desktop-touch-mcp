@@ -44,6 +44,9 @@ vi.mock("../../src/engine/uia-bridge.js", () => ({
 
 vi.mock("../../src/engine/nutjs.js", () => ({
   keyboard: { pressKey: vi.fn(), releaseKey: vi.fn(), type: vi.fn(), config: { autoDelayMs: 0 } },
+  // #1074: the foreground press goes down and up inside one keyboard lock, through the raw primitives.
+  rawKeyboard: { pressKeyDown: vi.fn(async () => {}), pressKeyUp: vi.fn(async () => {}) },
+  withKeyboardLock: (fn: () => Promise<unknown>) => fn(),
 }));
 
 vi.mock("../../src/tools/_focus.js", () => ({

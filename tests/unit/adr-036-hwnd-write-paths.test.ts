@@ -76,8 +76,10 @@ vi.mock("../../src/engine/perception/guards.js", () => ({
 
 // ─── Sinks — nothing may reach the real desktop ──────────────────────────────
 
-const { mockType, mockPostChars, mockPostCombo, mockPostEnter, mockPressKey } = vi.hoisted(() => ({
+const { mockType, mockPostChars, mockPostCombo, mockPostEnter, mockPressKey, mockRawDown } = vi.hoisted(() => ({
   mockPressKey: vi.fn(async () => {}),
+  // Public #1066: the foreground press goes down and up inside one keyboard lock, through the raw primitives.
+  mockRawDown: vi.fn(async () => {}),
   mockType: vi.fn(async () => {}),
   mockPostChars: vi.fn(() => ({ full: true, sent: 8 })),
   mockPostCombo: vi.fn(() => true),
@@ -90,7 +92,7 @@ vi.mock("../../src/engine/nutjs.js", () => ({
     pressKey: (...a: unknown[]) => mockPressKey(...(a as [])),
     releaseKey: vi.fn(async () => {}),
   },
-  rawKeyboard: { pressKeyDown: vi.fn(), pressKeyUp: vi.fn() },
+  rawKeyboard: { pressKeyDown: (...a: unknown[]) => mockRawDown(...(a as [])), pressKeyUp: vi.fn() },
   withKeyboardLock: (fn: () => Promise<unknown>) => fn(),
 }));
 
@@ -226,6 +228,7 @@ beforeEach(() => {
   mockPostCombo.mockClear();
   mockPostEnter.mockClear();
   mockPressKey.mockClear();
+  mockRawDown.mockClear();
   mockGetText.mockClear();
   mockGetValue.mockClear();
   mockCheckForeground.mockClear();
@@ -291,6 +294,18 @@ describe("ADR-036 I-1 — the guard descriptor carries the caller's handle", () 
     } as never));
     expect(guardDescriptor()).toEqual({ kind: "window", titleIncludes: SHARED_TITLE, hwnd: LIVE });
     expect(bg.ok).toBe(true);
+  });
+
+  it("says a holdMs the background road could not apply was dropped (public #1066), and nothing when none was asked", async () => {
+    const held = parse(await keyboardPressHandler({
+      keys: "enter", hwnd: String(LIVE), method: "background", trackFocus: false, settleMs: 0, holdMs: 200,
+    } as never));
+    expect(held.ok).toBe(true);
+    expect(JSON.stringify(held.hints?.warnings ?? [])).toContain("holdMs 200 was not applied");
+    const plain = parse(await keyboardPressHandler({
+      keys: "enter", hwnd: String(LIVE), method: "background", trackFocus: false, settleMs: 0,
+    } as never));
+    expect(JSON.stringify(plain.hints?.warnings ?? [])).not.toContain("holdMs");
   });
 
   it("covers keyboard:sequence", async () => {
@@ -656,7 +671,7 @@ describe("a key combo with a modifier is not sent in the background", () => {
       // "not refused" alone passed any foreground failure).
       expect(r.ok).toBe(true);
       expect(mockPostCombo).not.toHaveBeenCalled();
-      expect(mockPressKey).toHaveBeenCalled();
+      expect(mockRawDown).toHaveBeenCalled();
     } finally {
       vi.mocked(isBgAutoEnabled).mockReturnValue(false);
     }
@@ -763,7 +778,7 @@ describe("a background keystroke is not sent to a thread with no focused window"
       const r = parse(await keyboardPressHandler({ keys: "enter", hwnd: String(LIVE), trackFocus: false, settleMs: 0 } as never));
       expect(r.code).not.toBe("BackgroundTargetHasNoFocus");
       expect(mockPostEnter).not.toHaveBeenCalled();
-      expect(mockPressKey).toHaveBeenCalled();
+      expect(mockRawDown).toHaveBeenCalled();
     } finally {
       vi.mocked(isBgAutoEnabled).mockReturnValue(false);
     }
