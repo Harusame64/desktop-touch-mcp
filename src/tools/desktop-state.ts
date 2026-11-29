@@ -946,11 +946,12 @@ const DOCUMENT_STATE_JS = `(function() {
       const sr = gSR.call(hits[i]);
       if (sr && sr.elementsFromPoint) for (const h of sr.elementsFromPoint(cx, cy).slice(0, 20)) if (hits.indexOf(h) < 0) hits.push(h);
     }
-    // Of the hits at the centre (a portal backdrop over an app shell is the shell's sibling), the box with the most room.
+    // Of the hits at the centre (a portal backdrop over an app shell is the shell's sibling), the box with the most room
+    // in window pixels, as the walk ranks them (codex on #1065: a scaled modal does not outrank the shell by layout px).
     let best = null;
     for (const h of hits) {
       const f = __pageFrame(h, true);
-      if (f.box && (!best || f.maxY > best.maxY)) best = f;
+      if (f.box && (!best || f.rank > best.rank)) best = f;
     }
     if (best) {
       const n = best.box, body = Object.getOwnPropertyDescriptor(D, 'body').get.call(document);

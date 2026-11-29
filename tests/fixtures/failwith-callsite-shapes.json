@@ -237,7 +237,7 @@
     },
     {
       "file": "src/tools/desktop-state.ts",
-      "line": 980,
+      "line": 981,
       "tool": "get_document_state",
       "errKind": "identifier",
       "contextShape": "none"

@@ -102,6 +102,15 @@ describe.skipIf(!CHROME_AVAILABLE)("desktop_state adds pageScroll when body or a
     expect((await state()).pageScroll).toEqual({ box: "#app", y: 2000, maxY: 6000 - await innerHeight() });
   });
 
+  it("a scaled modal is ranked by its room on screen, not in its own units", async () => {
+    // The shell has 6000 - ih of room. The modal, at scale(.6), has 7000 in its own units (more than the shell) and
+    // 4200 on screen (less).
+    await load(S(SHELL + "#m{position:fixed;top:0;left:0;right:0;height:100vh;overflow:auto;transform:scale(0.6)}") +
+      `<div id="app">${F}${F}</div><div id="m"><div style="height:calc(100vh + 7000px)"></div></div>`,
+      "document.querySelector('#app').scrollTop = 2000");
+    expect((await state()).pageScroll?.box).toBe("#app");
+  });
+
   it("a small list under the window's centre is not the page", async () => {
     // 200px tall across the centre, with 8800px of room against body's (50vh - 100) + 200 + 3000 of content.
     await load(S("html{overflow:hidden}html,body{height:100%}body{overflow:auto}#list{height:200px;overflow:auto}") +

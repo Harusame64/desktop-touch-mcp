@@ -89,10 +89,10 @@ export const PAGE_FRAME_JS = `
       if (!best) return { top: -(window.scrollY || 0), height: (se && read(gSH, se, 'scrollHeight')) || 1, box: null };
       // In window pixels: under a transform:scale the box's own lengths are scaled by its rect over its layout height.
       // box / y / maxY: the box itself, and its scrollTop and room in its own units, for desktop_state's pageScroll
-      // (internal #439): what a caller sets scrollTop to.
+      // (internal #439): what a caller sets scrollTop to. rank: its room in window pixels, which the walk compared.
       const b = rectOf(best), k = kOf(best), st = read(gST, best, 'scrollTop');
       return { top: b.top + (read(gCT, best, 'clientTop') - st) * k, height: (read(gSH, best, 'scrollHeight') * k) || 1,
-        box: best, y: st, maxY: Math.max(0, roomOf(best)) };
+        box: best, y: st, maxY: Math.max(0, roomOf(best)), rank: bestRoom };
     };
   })();
 `;
