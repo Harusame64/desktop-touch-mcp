@@ -31,7 +31,7 @@ npx -y @harusame64/desktop-touch-mcp
 - **Reactive Perception Graph** — Register a `lensId` for a window or browser tab, pass it to action tools, and get guard-checked `post.perception` feedback after each action. It reduces repeated `screenshot` / `desktop_state` calls and prevents wrong-window typing or stale-coordinate clicks.
 - **Full CJK support** — Uses Win32 `GetWindowTextW` for window titles, avoiding nut-js garbling. IME bypass input supported for Japanese/Chinese/Korean environments.
 - **3-tier token reduction** — `detail="image"` (~443 tok) / `detail="text"` (~100–300 tok) / `diffMode=true` (~160 tok). Send pixels only when you actually need to see them.
-- **1:1 coordinate mode** — `dotByDot=true` captures at native resolution (WebP). Image pixel = screen coordinate — no scale math needed. With `origin`+`scale` passed to `mouse_click`, the server converts coords for you — eliminating off-by-one / scale bugs.
+- **1:1 coordinate mode** — `dotByDot=true` captures at native resolution (WebP). Image pixel = screen coordinate — no scale math needed. Pass the screenshot's `captureId` (or `origin`+`scale`) to `mouse_click`, and the server converts coords for you — eliminating off-by-one / scale bugs; with `captureId` it also follows the window if it moved.
 - **Browser capture data reduction** — `grayscale=true` (~50% size), `dotByDotMaxDimension=1280` (auto-scaled with coord preservation), and `windowTitle + region` sub-crops help exclude browser chrome and other irrelevant pixels. Typical reduction for heavy captures: 50–70%.
 - **Chromium smart fallback** — `detail="text"` on Chrome/Edge/Brave auto-skips UIA (prohibitively slow there) and runs Windows OCR. `hints.chromiumGuard` + `hints.ocrFallbackFired` flag the path taken.
 - **UIA element extraction** — `detail="text"` returns button names and `clickAt` coords as JSON. Claude can click the right element without ever looking at a screenshot.
@@ -268,7 +268,7 @@ Clicking — priority order:
 browser_click(selector)               → Chrome / Edge (CDP, stable across repaints)
 desktop_act(lease, action='click')    → native / dialog / visual (entity-based; use after desktop_discover)
 click_element(name | automationId)    → native UIA fallback if desktop_act returns ok:false (not for list/tree/grid items)
-mouse_click(x, y, origin?, scale?)    → pixel last resort; origin+scale from dotByDot screenshots only
+mouse_click(x, y, captureId? | origin?+scale?) → pixel last resort; captureId / origin+scale from dotByDot screenshots only
 ```
 
 Recovery hints for each refusal, and how leases expire: [Guide → Recovery hints and leases](docs/guide.md#recovery-hints-and-leases).

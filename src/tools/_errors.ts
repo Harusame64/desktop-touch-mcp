@@ -669,8 +669,25 @@ const SUGGESTS: Record<string, string[]> = {
   // Public #1067 — `WindowMinimizedError` (`engine/window-minimized.ts`) declares this code.
   WindowMinimized: [
     "Nothing was captured: the window is minimized, so a capture would be only its caption buttons and its controls are not where they would be reported.",
-    "Restore it with {tool:focus_window} (or {tool:window_dock}), then capture it again. Retrying while it stays minimized returns the same.",
-    "To read its controls without restoring it, {tool:desktop_discover} still reads UI Automation for apps that keep their tree while minimized (Chrome does).",
+    "Restore it with focus_window (or window_dock), then capture it again. Retrying while it stays minimized returns the same.",
+    "To read its controls without restoring it, {tool:reidentify_element} still reads UI Automation for apps that keep their tree while minimized (Chrome does).",
+  ],
+  // Public #1070 — `mouse_click` / `mouse_drag` with a captureId (`_capture-space.ts`) declare these codes.
+  CaptureNotFound: [
+    "Nothing was clicked: the captureId names no capture in the screenshot cache. Captures are pruned as new ones are taken; a mistyped or truncated id answers the same.",
+    "Take a new screenshot of the window (dotByDot:true) and use the captureId its reply gives.",
+  ],
+  CaptureHasNoOrigin: [
+    "Nothing was clicked: this capture's reply gave no screen origin, so its pixels cannot be placed on screen.",
+    "Take the screenshot again with dotByDot:true, and use that captureId. Or click in screen coordinates without captureId.",
+  ],
+  CaptureWindowMinimized: [
+    "Nothing was clicked: the window the capture was of is minimized and was not restored (homing:false, or restoring it was refused), so its old place on screen belongs to whatever is behind it.",
+    "Restore it with focus_window, or click again with homing on (the default), which brings it forward first.",
+  ],
+  CaptureWindowGone: [
+    "Nothing was clicked: the window the capture was of is gone (closed, or its handle now names another window), so no window holds the image's pixels.",
+    "Do NOT retry the same coordinates without captureId: whatever is at that place now would take the click. Take a new screenshot of the window that is there now and click in that capture.",
   ],
   // internal #182. The value road wrote, UI Automation answered success, and the control's value
   // did not move — so nothing was written, and the caller must not read the refusal as "try harder

@@ -38,6 +38,26 @@ export interface CaptureMeta {
   windowUuid?: string;
   processName?: string;
   tag?: string;
+  /** Public #1070 — where the image sits on screen, so a click can be given in the image's own pixels. */
+  geometry?: CaptureGeometry;
+}
+
+/**
+ * Public #1070 — the capture's place on screen, saved with it: `screen = origin + image / scale`. `origin` is null
+ * when the capture gives no screen origin (non-dot-by-dot, or a frame whose corner could not be read). `window` is the
+ * window it was a capture of, with its pid and process start time, which tell it from a later window given the same handle.
+ */
+export interface CaptureGeometry {
+  origin: { x: number; y: number } | null;
+  scale: number | null;
+  window?: {
+    hwnd: string;
+    title: string;
+    /** null when it could not be read at capture time: the window is still checked and focused, not corrected. */
+    rect: { x: number; y: number; width: number; height: number } | null;
+    pid?: number;
+    processStartTimeMs?: number;
+  };
 }
 
 export interface PersistedCapture {
@@ -300,6 +320,7 @@ export function persistCapture(
     ...(meta.windowUuid !== undefined ? { windowUuid: meta.windowUuid } : {}),
     ...(meta.processName !== undefined ? { processName: meta.processName } : {}),
     ...(meta.tag !== undefined ? { tag: meta.tag } : {}),
+    ...(meta.geometry !== undefined ? { geometry: meta.geometry } : {}),
   };
   // Publish the metadata sidecar atomically — the image is written first (above), so
   // the capture goes live only once both files exist. No shared index → this can
@@ -520,6 +541,17 @@ export function resolveCaptureFile(captureId: string, env: NodeJS.ProcessEnv = p
   const { fd, real } = openValidatedCapture(captureId, env);
   fs.closeSync(fd);
   return real;
+}
+
+/**
+ * Public #1070 — a capture's index entry by its captureId or its `screenshot://by-ref/…` uri, without reading the
+ * image: the image must still be in the cache, so a pruned capture throws `CaptureRefError` (`not_found`).
+ */
+export function readCaptureEntry(ref: string, env: NodeJS.ProcessEnv = process.env): IndexEntry {
+  const captureId = ref.startsWith(REF_URI_PREFIX) ? ref.slice(REF_URI_PREFIX.length) : ref;
+  const { fd, entry } = openValidatedCapture(captureId, env);
+  fs.closeSync(fd);
+  return entry;
 }
 
 /** Read validated capture bytes for a captureId, straight from the gated descriptor. */

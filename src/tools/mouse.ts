@@ -8,6 +8,7 @@ import {
   readScrollInfo,
   getForegroundHwnd,
   getWindowRectByHwnd,
+  getWindowTitleW,
 } from "../engine/win32.js";
 import {
   updateWindowCache,
@@ -24,7 +25,9 @@ import { nativeWin32 } from "../engine/native-engine.js";
 import { coercedBoolean, coercedBooleanWithDefault } from "./_coerce.js";
 import { ok } from "./_types.js";
 import type { ToolResult } from "./_types.js";
-import { failWith, failCode } from "./_errors.js";
+import { failWith, failCode, failArgs } from "./_errors.js";
+import { parseWindowHandle } from "../engine/aim.js";
+import { loadCaptureSpace, imagePointToScreen, captureWindowNow, type CaptureSpace, type CaptureWindowNow } from "./_capture-space.js";
 import { withRichNarration, narrateParam } from "./_narration.js";
 import { makeCommitWrapper, withEnvelopeIncludeSchema } from "./_envelope.js";
 import { detectFocusLoss } from "./_focus.js";
@@ -124,6 +127,11 @@ async function applyHoming(
    * (gate 2 on #763).
    */
   pinnedHwnd?: bigint,
+  /**
+   * Public #1070 — bring the window forward and stop: a click given in a capture's pixels is carried by the
+   * capture's own window rectangle (`_capture-space.ts`), so the title snapshot's offset would be added twice.
+   */
+  opts?: { focusOnly?: boolean },
 ): Promise<HomingResult> {
   const notes: string[] = [];
 
@@ -153,12 +161,13 @@ async function applyHoming(
     }
   }
 
-  if (windowTitle) {
+  // Public #1070 (gate 2): a window pinned by handle is brought forward even when it has no title.
+  if (windowTitle || pinnedHwnd !== undefined) {
     const windows = enumWindowsInZOrder();
     const active = windows.find((w) => w.isActive);
     const isTarget = (w: { hwnd: bigint; title: string }): boolean => pinnedHwnd !== undefined
       ? w.hwnd === pinnedHwnd
-      : w.title.toLowerCase().includes(windowTitle.toLowerCase());
+      : w.title.toLowerCase().includes((windowTitle ?? "").toLowerCase());
     if (!active || !isTarget(active)) {
       const target = windows.find(isTarget);
       // internal #221: bringing a window on another virtual desktop forward switches the user's
@@ -215,6 +224,8 @@ async function applyHoming(
       }
     }
   }
+
+  if (opts?.focusOnly) return { x, y, notes };
 
   // ── Tier 1: window-delta correction ──────────────────────────────────────
   //
@@ -399,14 +410,23 @@ const verifyDeliveryParam = coercedBooleanWithDefault(true).describe(
   "Set false to skip the extra UIA work when the caller will read post state itself."
 );
 
+const CAPTURE_ID_TEXT =
+  "A screenshot's captureId (or its screenshot://by-ref/ uri). The coordinates are then pixels of that image, placed " +
+  "on screen from the capture's saved origin and scale, in the window it was taken of; if that window has moved or " +
+  "resized since, homing carries the point with the window's corner, and the reply's capture field gives the offset " +
+  "(windowMoved) and the new size (windowResized). Needs a capture whose reply gives an origin (dotByDot).";
+const captureIdParam = z.string().min(1).optional().describe(CAPTURE_ID_TEXT + " Not with origin or scale.");
+const dragCaptureIdParam = z.string().min(1).optional().describe(CAPTURE_ID_TEXT + " Both ends are pixels of that image.");
+
 export const mouseClickSchema = {
   x: z.coerce.number().describe(
-    "X coordinate. Screen-absolute by default. When 'origin' is provided, treated as image-local " +
+    "X coordinate. Screen-absolute by default. When 'origin' or 'captureId' is provided, treated as image-local " +
     "(pixel position within the screenshot)."
   ),
   y: z.coerce.number().describe(
-    "Y coordinate. Screen-absolute by default. When 'origin' is provided, treated as image-local."
+    "Y coordinate. Screen-absolute by default. When 'origin' or 'captureId' is provided, treated as image-local."
   ),
+  captureId: captureIdParam,
   origin: z
     .object({
       x: z.coerce.number().describe("Screen x of image top-left (copy from screenshot response)"),
@@ -459,6 +479,7 @@ export const mouseDragSchema = {
   startY: z.coerce.number(),
   endX: z.coerce.number(),
   endY: z.coerce.number(),
+  captureId: dragCaptureIdParam,
   narrate: narrateParam,
   speed: speedParam,
   homing: homingParam,
@@ -516,13 +537,100 @@ export const mouseMoveHandler = async ({
   }
 };
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Public #1070 — clicks given in a capture's pixels (`_capture-space.ts`)
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface CaptureTarget {
+  space: CaptureSpace;
+  /** The capture's window, pinned by handle; undefined for a display or full-screen capture. */
+  pinned?: bigint;
+  /** That window's title now (the one at capture time when it reads empty). */
+  title?: string;
+  warnings: string[];
+}
+
+/**
+ * The capture named by `captureId`, checked against the other arguments. A capture of a window makes that window the
+ * target: an `hwnd` naming another one is refused, a `windowTitle` that does not match is reported and not used.
+ * Throws the capture's own refusals (`CaptureNotFound`, `CaptureHasNoOrigin`, `CaptureWindowGone`) for `failWith`.
+ */
+function openCaptureTarget(
+  tool: "mouse_click" | "mouse_drag",
+  captureId: string,
+  args: { origin?: unknown; scale?: unknown; hwnd?: string; windowTitle?: string; elementName?: string; elementId?: string },
+): CaptureTarget | { failure: ToolResult } {
+  if (args.origin !== undefined || args.scale !== undefined) {
+    return { failure: failArgs("pass captureId or origin/scale, not both: a capture carries its own origin and scale.", tool) };
+  }
+  const space = loadCaptureSpace(captureId);
+  const warnings: string[] = [];
+  if (args.elementName !== undefined || args.elementId !== undefined) {
+    warnings.push("elementName / elementId were not used: with captureId the point follows the capture's window, without a UI Automation re-query.");
+  }
+  if (!space.window) return { space, warnings };
+  if (args.hwnd !== undefined && parseWindowHandle(args.hwnd) !== BigInt(space.window.hwnd)) {
+    return {
+      failure: failArgs(
+        `hwnd ${args.hwnd} is not the window this capture was of (hwnd ${space.window.hwnd}); omit hwnd, or pass that window's.`,
+        tool,
+      ),
+    };
+  }
+  captureWindowNow(space.window); // refuses a window that is gone before anything is focused
+  const pinned = BigInt(space.window.hwnd);
+  const title = getWindowTitleW(pinned) || space.window.title;
+  if (args.windowTitle !== undefined && !title.toLowerCase().includes(args.windowTitle.toLowerCase())) {
+    warnings.push(
+      `windowTitle ${JSON.stringify(args.windowTitle)} was not used: the capture was of ${JSON.stringify(title)}, and its pixels are in that window.`,
+    );
+  }
+  return { space, pinned, title, warnings };
+}
+
+function outsideCapture(tool: "mouse_click" | "mouse_drag", space: CaptureSpace, x: number, y: number): ToolResult {
+  return failArgs(
+    `(${x}, ${y}) is outside the capture, which is ${space.width}x${space.height} pixels; coordinates with captureId are pixels of that image.`,
+    tool,
+  );
+}
+
+/**
+ * Where the capture's window is now, as the reply's `capture` field. With homing on, the point is carried by the
+ * window's offset; with it off, the offset is reported and not applied.
+ */
+function captureCorrection(
+  target: CaptureTarget,
+  homing: boolean,
+  ...image: Array<{ x: number; y: number }>
+): { dx: number; dy: number; report: Record<string, unknown> } {
+  // Read after the window was brought forward; a window still minimized here is refused (its old place is not it).
+  const now: CaptureWindowNow | undefined = target.space.window
+    ? captureWindowNow(target.space.window, { refuseMinimized: true })
+    : undefined;
+  const apply = homing && now !== undefined;
+  return {
+    dx: apply ? now.dx : 0,
+    dy: apply ? now.dy : 0,
+    report: {
+      captureId: target.space.captureId,
+      ...(image.length === 1 ? { image: image[0] } : { from: image[0], to: image[1] }),
+      ...(now?.windowMoved && { windowMoved: now.windowMoved }),
+      ...(now?.windowResized && { windowResized: now.windowResized }),
+      ...(now?.unread && { windowRectUnread: true }),
+      ...((now?.windowMoved || now?.windowResized) && { corrected: apply }),
+    },
+  };
+}
+
 export const mouseClickHandler = async ({
-  x: xIn, y: yIn, origin, scale, button, doubleClick, tripleClick, speed, homing, windowTitle: windowTitleIn, elementName, elementId,
+  x: xIn, y: yIn, origin, scale, captureId, button, doubleClick, tripleClick, speed, homing, windowTitle: windowTitleIn, elementName, elementId,
   forceFocus: forceFocusArg, trackFocus, settleMs, verifyDelivery: verifyDeliveryArg, lensId, fixId, hwnd: hwndIn,
 }: {
   x: number; y: number;
   origin?: { x: number; y: number };
   scale?: number;
+  captureId?: string;
   button: "left" | "right" | "middle"; doubleClick: boolean; tripleClick: boolean;
   speed?: number; homing: boolean; windowTitle?: string; elementName?: string; elementId?: string;
   forceFocus?: boolean; trackFocus: boolean; settleMs: number; verifyDelivery?: boolean; lensId?: string; fixId?: string;
@@ -567,18 +675,29 @@ export const mouseClickHandler = async ({
     consumeFix(fixId);
     // Disable origin/scale — fix args are already screen coordinates
     origin = undefined;
+    captureId = undefined;
   }
 
   try {
+    // Public #1070: a capture's pixels, in the window it was taken of.
+    const fromCapture = captureId !== undefined
+      ? openCaptureTarget("mouse_click", captureId, { origin, scale, hwnd, windowTitle, elementName, elementId })
+      : undefined;
+    if (fromCapture && "failure" in fromCapture) return fromCapture.failure;
+
     // Resolve hwnd / @active to an effective window title (only when not using a fixId)
-    const resolvedWin = !fixId ? await resolveWindowTarget({ hwnd, windowTitle }) : null;
-    const effectiveTitle = resolvedWin?.title ?? windowTitle;
+    const resolvedWin = !fixId && fromCapture?.pinned === undefined ? await resolveWindowTarget({ hwnd, windowTitle }) : null;
+    const effectiveTitle = fromCapture?.title ?? resolvedWin?.title ?? windowTitle;
 
     // Step 1: Image-local → screen conversion.
     // When origin is given, (x,y) are image-local; convert using scale factor.
     let screenX = x, screenY = y;
     const conversionNotes: string[] = [];
-    if (origin !== undefined) {
+    if (fromCapture) {
+      const at = imagePointToScreen(fromCapture.space, x, y);
+      if (!at) return outsideCapture("mouse_click", fromCapture.space, x, y);
+      screenX = at.x; screenY = at.y;
+    } else if (origin !== undefined) {
       const s = scale ?? 1;
       if (s <= 0) {
         return failWith(`scale must be positive (got ${s})`, "mouse_click");
@@ -595,7 +714,11 @@ export const mouseClickHandler = async ({
     let tx = screenX, ty = screenY;
     const notes: string[] = [];
     if (homing) {
-      const result = await applyHoming(screenX, screenY, effectiveTitle, elementName, elementId, force, hwnd !== undefined ? resolvedWin?.hwnd : undefined);
+      const result = await applyHoming(
+        screenX, screenY, effectiveTitle, elementName, elementId, force,
+        fromCapture?.pinned ?? (hwnd !== undefined ? resolvedWin?.hwnd : undefined),
+        fromCapture?.pinned !== undefined ? { focusOnly: true } : undefined,
+      );
       if (result.offDesktop) return offDesktopFailure("mouse_click", result.offDesktop, { lensId });
       tx = result.x; ty = result.y;
       notes.push(...result.notes);
@@ -648,6 +771,10 @@ export const mouseClickHandler = async ({
         );
       }
     }
+
+    // Public #1070: the capture's window now, read after it was brought forward (a minimized one is restored first).
+    const captureReport = fromCapture ? captureCorrection(fromCapture, homing, { x, y }) : undefined;
+    if (captureReport) { tx += captureReport.dx; ty += captureReport.dy; }
 
     // Step 3: Guard evaluation on FINAL coordinates (after conversion + homing).
     let perceptionEnv: import("../engine/perception/types.js").PostPerception | undefined;
@@ -737,7 +864,7 @@ export const mouseClickHandler = async ({
 
     // Detect focus loss after the click
     let focusLost = undefined;
-    const warnings: string[] = [...(resolvedWin?.warnings ?? [])];
+    const warnings: string[] = [...(resolvedWin?.warnings ?? []), ...(fromCapture?.warnings ?? [])];
 
     // Issue #202: ForceFocusRefused early-return moved up to the homing block
     // (above) so the click never fires when foreground transfer was refused.
@@ -793,6 +920,7 @@ export const mouseClickHandler = async ({
 
     return ok({
       ok: true, action, button, at: { x: tx, y: ty },
+      ...(captureReport && { capture: captureReport.report }),
       ...(conversionNotes.length && { conversion: conversionNotes.join("; ") }),
       ...(filteredNotes.length && { homing: filteredNotes.join(", ") }),
       ...(focusLost && { focusLost }),
@@ -810,10 +938,11 @@ export const mouseClickHandler = async ({
 };
 
 export const mouseDragHandler = async ({
-  startX, startY, endX, endY, speed, homing, windowTitle, hwnd, lensId, allowCrossWindowDrag, allowTabDrag,
+  startX: startXIn, startY: startYIn, endX: endXIn, endY: endYIn, captureId, speed, homing, windowTitle, hwnd, lensId, allowCrossWindowDrag, allowTabDrag,
   verifyDelivery: verifyDeliveryArg,
 }: {
   startX: number; startY: number; endX: number; endY: number;
+  captureId?: string;
   speed?: number; homing: boolean; windowTitle?: string; hwnd?: string; lensId?: string;
   allowCrossWindowDrag?: boolean; allowTabDrag?: boolean;
   verifyDelivery?: boolean;
@@ -825,9 +954,23 @@ export const mouseDragHandler = async ({
   // typically register at the destination, not the source.
   const verifyDelivery = verifyDeliveryArg ?? true;
   try {
-    const resolvedWin = await resolveWindowTarget({ hwnd, windowTitle });
-    const effectiveTitle = resolvedWin?.title ?? windowTitle;
-    const dragWarnings: string[] = [...(resolvedWin?.warnings ?? [])];
+    // Public #1070: both ends are pixels of the capture, in the window it was taken of.
+    const fromCapture = captureId !== undefined
+      ? openCaptureTarget("mouse_drag", captureId, { hwnd, windowTitle })
+      : undefined;
+    if (fromCapture && "failure" in fromCapture) return fromCapture.failure;
+    let startX = startXIn, startY = startYIn, endX = endXIn, endY = endYIn;
+    if (fromCapture) {
+      const a = imagePointToScreen(fromCapture.space, startXIn, startYIn);
+      if (!a) return outsideCapture("mouse_drag", fromCapture.space, startXIn, startYIn);
+      const b = imagePointToScreen(fromCapture.space, endXIn, endYIn);
+      if (!b) return outsideCapture("mouse_drag", fromCapture.space, endXIn, endYIn);
+      startX = a.x; startY = a.y; endX = b.x; endY = b.y;
+    }
+
+    const resolvedWin = fromCapture?.pinned !== undefined ? null : await resolveWindowTarget({ hwnd, windowTitle });
+    const effectiveTitle = fromCapture?.title ?? resolvedWin?.title ?? windowTitle;
+    const dragWarnings: string[] = [...(resolvedWin?.warnings ?? []), ...(fromCapture?.warnings ?? [])];
 
     // Step 1: Homing correction on start point.
     let tsx = startX, tsy = startY;
@@ -836,7 +979,11 @@ export const mouseDragHandler = async ({
     if (homing) {
       // Homing result gives us (correctedX, correctedY) and the underlying delta.
       // Apply the same (dx, dy) to the end point so the drag vector is preserved.
-      const result = await applyHoming(startX, startY, effectiveTitle, undefined, undefined, undefined, hwnd !== undefined ? resolvedWin?.hwnd : undefined);
+      const result = await applyHoming(
+        startX, startY, effectiveTitle, undefined, undefined, undefined,
+        fromCapture?.pinned ?? (hwnd !== undefined ? resolvedWin?.hwnd : undefined),
+        fromCapture?.pinned !== undefined ? { focusOnly: true } : undefined,
+      );
       if (result.offDesktop) return offDesktopFailure("mouse_drag", result.offDesktop, { lensId });
       const dx = result.x - startX;
       const dy = result.y - startY;
@@ -868,6 +1015,10 @@ export const mouseDragHandler = async ({
         );
       }
     }
+
+    // Public #1070: the capture's window now; both ends move with it.
+    const captureReport = fromCapture ? captureCorrection(fromCapture, homing, { x: startXIn, y: startYIn }, { x: endXIn, y: endYIn }) : undefined;
+    if (captureReport) { tsx += captureReport.dx; tsy += captureReport.dy; tex += captureReport.dx; tey += captureReport.dy; }
 
     // ADR-029 Phase 1: both endpoints must be reachable before the drag starts.
     // Checking the endpoint later (at the press/move step) would abort halfway
@@ -1027,6 +1178,7 @@ export const mouseDragHandler = async ({
     return ok({
       ok: true, action: "drag",
       from: { x: tsx, y: tsy }, to: { x: tex, y: tey },
+      ...(captureReport && { capture: captureReport.report }),
       ...(notes.length && { homing: notes.join(", ") }),
       ...((dragWarnings.length > 0 || verifyDeliveryHint) && {
         hints: {
@@ -2154,7 +2306,7 @@ export const getCursorPositionHandler = async (): Promise<ToolResult> => {
  * registration handler pattern, strip risk prevention).
  */
 export const mouseClickRegistrationHandler = makeCommitWrapper(
-  withRichNarration("mouse_click", mouseClickHandler, { windowTitleKey: "windowTitle" }) as (args: Record<string, unknown>) => Promise<ToolResult>,
+  withRichNarration("mouse_click", mouseClickHandler, { windowTitleKey: "windowTitle", captureRetargets: true }) as (args: Record<string, unknown>) => Promise<ToolResult>,
   "mouse_click",
   {
     // leaseValidator omitted = lease-less commit variant
@@ -2199,7 +2351,7 @@ export const mouseClickRegistrationSchema = withEnvelopeIncludeSchema(mouseClick
 export const mouseDragRegistrationSchema = withEnvelopeIncludeSchema(mouseDragSchema);
 
 export const mouseDragRegistrationHandler = makeCommitWrapper(
-  withRichNarration("mouse_drag", mouseDragHandler, { windowTitleKey: "windowTitle" }) as (args: Record<string, unknown>) => Promise<ToolResult>,
+  withRichNarration("mouse_drag", mouseDragHandler, { windowTitleKey: "windowTitle", captureRetargets: true }) as (args: Record<string, unknown>) => Promise<ToolResult>,
   "mouse_drag",
   {
     // leaseValidator omitted = lease-less commit variant
@@ -2213,13 +2365,13 @@ export function registerMouseTools(server: McpServer): void {
   // (memory: feedback_disable_via_entry_block.md)
   server.tool(
     "mouse_click",
-    "Click at screen coordinates. Normally pass windowTitle so the server auto-guards the click (verifies target identity, foreground, coordinate is inside the target rect) and returns post.perception without a confirmation screenshot. origin+scale from dotByDot=true screenshots are converted to screen coords before guarding. doubleClick:true for double-click; tripleClick:true for triple-click (selects a full line of text). Prefer click_element (UIA) for native apps, prefer browser_click for Chrome. Examples: mouse_click({windowTitle:'Notepad', x:200, y:150}) // guarded — post.perception.status='ok'. mouse_click({x:100, y:100}) // unguarded — post.perception.status='unguarded'. If a guard failure returns a suggestedFix, pass its fixId to approve the fix: mouse_click({fixId:'fix-...'}) // one-shot, expires in 15s. lensId is optional and only for advanced pinned-target workflows; omit it for normal use. Caveats: origin+scale are meaningful ONLY with dotByDot=true screenshot responses. hints.verifyDelivery:{status:'delivered'|'focus_only'|'unverifiable', reason} reports the post-click observation; the status is decided from three signals — focused-element shift, the element under the cursor changing between two readable reads, and window-foreground change — or from none of them firing. Win11 foreground refusal during the homing path (UIPI cross-elevation / admin-only target / call from a background process or service) returns code:'ForegroundRestricted' ok:false rather than landing the click on the wrong window — recover by switching to a tool that accepts windowTitle directly (click_element / desktop_act) — browser_* tools target by tabId/selector, not windowTitle. A window on another virtual desktop returns WindowOnOtherDesktop and nothing is sent — the user's desktop is not switched. MouseClickNotDelivered is reserved-only (false-positive risk is too high to emit a typed code), so degradation is expressed via the 'unverifiable' status, not a separate error.",
+    "Click at screen coordinates. Normally pass windowTitle so the server auto-guards the click (verifies target identity, foreground, coordinate is inside the target rect) and returns post.perception without a confirmation screenshot. origin+scale from dotByDot=true screenshots are converted to screen coords before guarding; or pass the screenshot's captureId and its image pixels, and the server places them from that capture, following its window if it moved or resized (reply capture.windowMoved / windowResized). doubleClick:true for double-click; tripleClick:true for triple-click (selects a full line of text). Prefer click_element (UIA) for native apps, prefer browser_click for Chrome. Examples: mouse_click({windowTitle:'Notepad', x:200, y:150}) // guarded — post.perception.status='ok'. mouse_click({x:100, y:100}) // unguarded — post.perception.status='unguarded'. If a guard failure returns a suggestedFix, pass its fixId to approve the fix: mouse_click({fixId:'fix-...'}) // one-shot, expires in 15s. lensId is optional and only for advanced pinned-target workflows; omit it for normal use. Caveats: origin+scale are meaningful ONLY with dotByDot=true screenshot responses. hints.verifyDelivery:{status:'delivered'|'focus_only'|'unverifiable', reason} reports the post-click observation; the status is decided from three signals — focused-element shift, the element under the cursor changing between two readable reads, and window-foreground change — or from none of them firing. Win11 foreground refusal during the homing path (UIPI cross-elevation / admin-only target / call from a background process or service) returns code:'ForegroundRestricted' ok:false rather than landing the click on the wrong window — recover by switching to a tool that accepts windowTitle directly (click_element / desktop_act) — browser_* tools target by tabId/selector, not windowTitle. A window on another virtual desktop returns WindowOnOtherDesktop and nothing is sent — the user's desktop is not switched. MouseClickNotDelivered is reserved-only (false-positive risk is too high to emit a typed code), so degradation is expressed via the 'unverifiable' status, not a separate error.",
     mouseClickRegistrationSchema,
     mouseClickRegistrationHandler as typeof mouseClickHandler
   );
   server.tool(
     "mouse_drag",
-    "Click and drag from (startX, startY) to (endX, endY) holding the left mouse button — for sliders, drag-and-drop, canvas drawing, and window resizing. Pass windowTitle so the server auto-guards the start coordinate and returns post.perception. Examples: mouse_drag({windowTitle:'Notepad', startX:50, startY:50, endX:200, endY:200}). lensId is optional and only for advanced pinned-target workflows. Caveats: Left button only. Both start and endpoint are guarded. Cross-window and desktop drags are blocked by default — pass allowCrossWindowDrag:true to confirm intent; that refusal is code:'CrossWindowDragBlocked'. A drag starting in a tabbed application's tab strip returns code:'TabDragBlocked' — pass allowTabDrag:true when tearing off or rearranging a tab is intended. hints.verifyDelivery:{status:'delivered'|'focus_only'|'unverifiable', reason} reports the post-drop observation in the same 3-value shape as mouse_click. MouseDragNotDelivered is SUGGESTS-registered but reserved-only (not emitted) — degradation is expressed via the 'unverifiable' status rather than a typed code. Win11 foreground refusal (UIPI cross-elevation / admin-only target / call from a background process or service) returns code:'ForegroundRestricted' ok:false from the homing path. A window on another virtual desktop returns WindowOnOtherDesktop and nothing is sent — the user's desktop is not switched.",
+    "Click and drag from (startX, startY) to (endX, endY) holding the left mouse button — for sliders, drag-and-drop, canvas drawing, and window resizing. Pass windowTitle so the server auto-guards the start coordinate and returns post.perception. Examples: mouse_drag({windowTitle:'Notepad', startX:50, startY:50, endX:200, endY:200}). lensId is optional and only for advanced pinned-target workflows. Caveats: Left button only. Both start and endpoint are guarded. Cross-window and desktop drags are blocked by default — pass allowCrossWindowDrag:true to confirm intent; that refusal is code:'CrossWindowDragBlocked'. A drag starting in a tabbed application's tab strip returns code:'TabDragBlocked' — pass allowTabDrag:true when tearing off or rearranging a tab is intended. hints.verifyDelivery:{status:'delivered'|'focus_only'|'unverifiable', reason} reports the post-drop observation in the same 3-value shape as mouse_click. MouseDragNotDelivered is SUGGESTS-registered but reserved-only (not emitted) — degradation is expressed via the 'unverifiable' status rather than a typed code. Win11 foreground refusal (UIPI cross-elevation / admin-only target / call from a background process or service) returns code:'ForegroundRestricted' ok:false from the homing path. A window on another virtual desktop returns WindowOnOtherDesktop and nothing is sent — the user's desktop is not switched. With captureId, all four coordinates are pixels of that screenshot, placed on screen by the server (reply capture.from / capture.to).",
     mouseDragRegistrationSchema,
     mouseDragRegistrationHandler as typeof mouseDragHandler
   );

@@ -337,6 +337,8 @@ mouse_click(x=640, y=300, origin={x:0, y:120}, scale=0.6667, windowTitle="Chrome
 
 This eliminates a whole class of off-by-one and scale bugs. Without origin/scale, `x`/`y` remain absolute screen pixels (unchanged behavior).
 
+Or pass the capture itself: `mouse_click(captureId=<capture.captureId>, x=640, y=300)` takes the `captureId` from the reply's `{"capture": …}` block and places the pixel from the origin and scale saved with it, so no copy of the origin can go stale. The click goes to the window the capture was of; if it moved or resized since, the point follows its corner, and the reply's `capture.windowMoved` gives the offset and `capture.windowResized` the new size. A window that has closed since, or whose handle now names another window, is refused (`CaptureWindowGone`), and nothing is clicked.
+
 ---
 
 ## `screenshot` key parameters
@@ -725,7 +727,7 @@ When multiple tools could perform the same click, prefer them in this order:
 1. `browser_click(selector)` — Chrome / Edge over CDP (stable across repaints)
 2. `desktop_act(lease)` — native windows, dialogs, visual-only targets (entity-based; use after `desktop_discover`)
 3. `click_element(name | automationId)` — native UIA fallback when `desktop_act` returns `ok:false` (not for a list, tree or grid item, whose Invoke opens, runs or edits it)
-4. `mouse_click(x, y)` — pixel-level last resort (`origin` + `scale` from `dotByDot` screenshots only)
+4. `mouse_click(x, y)` — pixel-level last resort (`captureId`, or `origin` + `scale`, from `dotByDot` screenshots only)
 
 ### Disabling V2 (kill switch)
 

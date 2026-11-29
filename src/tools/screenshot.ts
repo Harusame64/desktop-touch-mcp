@@ -18,7 +18,7 @@ import { CHROMIUM_TITLE_RE } from "./workspace.js";
 import { computeViewportPosition } from "../utils/viewport-position.js";
 import { ok, buildDesc } from "./_types.js";
 import type { ToolResult } from "./_types.js";
-import { buildImageResponse, buildImageBlocks, pngDimensions, captureBlockText } from "./screenshot-response.js";
+import { buildImageResponse, buildImageBlocks, pngDimensions, captureBlockText, captureGeometry } from "./screenshot-response.js";
 import { failWith, failArgs } from "./_errors.js";
 import { coercedBooleanWithDefault } from "./_coerce.js";
 import {
@@ -39,6 +39,7 @@ import { stripAnsi, tailLines } from "../engine/ansi.js";
 import { getWindowClassName } from "../engine/win32.js";
 import { isTerminalWindow, isOcrOnlyTerminalWindow } from "../utils/terminal-process.js";
 import { resolveWindowTarget, findPlainTopLevelWindowsByTitle } from "./_resolve-window.js";
+import { windowIdentityFor } from "./_capture-space.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Schemas (plain objects — used by server.tool() and the macro registry)
@@ -349,13 +350,13 @@ function formatOriginText(
     return (
       `Screenshot (dot-by-dot, scaled): ${imgWidth}x${imgHeight}px | ` +
       `origin: (${originX}, ${originY}) | scale: ${s}\n` +
-      `  To click image pixel (ix, iy): mouse_click(x=ix, y=iy, origin={x:${originX}, y:${originY}}, scale=${s}) — server converts.\n` +
+      `  To click image pixel (ix, iy): mouse_click(x=ix, y=iy, origin={x:${originX}, y:${originY}}, scale=${s}) — server converts. When the capture block has a captureId, mouse_click can take it instead of origin and scale.\n` +
       `  Manual math: screen_x = ${originX} + image_x / ${s}, screen_y = ${originY} + image_y / ${s}`
     );
   }
   return (
     `Screenshot (dot-by-dot): ${imgWidth}x${imgHeight}px | origin: (${originX}, ${originY})\n` +
-    `  To click image pixel (ix, iy): mouse_click(x=ix, y=iy, origin={x:${originX}, y:${originY}}) — server converts.\n` +
+    `  To click image pixel (ix, iy): mouse_click(x=ix, y=iy, origin={x:${originX}, y:${originY}}) — server converts. When the capture block has a captureId, mouse_click can take it instead of origin and scale.\n` +
     `  Manual math: screen_x = ${originX} + image_x, screen_y = ${originY} + image_y`
   );
 }
@@ -1184,6 +1185,7 @@ export const screenshotHandler = async (args: {
         wantInline: confirmImage || dotByDot,
         textBlocks: [dimensionText, JSON.stringify({ hints: captureHints })],
         meta: { tag: effectiveTitle },
+        identify: windowIdentityFor,
         structured: {
           dotByDot,
           origin: structuredOrigin,
@@ -1218,6 +1220,7 @@ export const screenshotHandler = async (args: {
         wantInline: confirmImage || dotByDot,
         textBlocks: [dimensionText],
         meta: { tag: `display-${displayId}` },
+        identify: windowIdentityFor,
         structured: {
           dotByDot,
           origin: dotByDot ? { x: mon.bounds.x, y: mon.bounds.y } : null,
@@ -1249,6 +1252,7 @@ export const screenshotHandler = async (args: {
         wantInline: confirmImage || dotByDot,
         textBlocks: [dimensionText],
         meta: { tag: "fullscreen" },
+        identify: windowIdentityFor,
         structured: {
           dotByDot,
           origin: structuredOrigin,
@@ -1430,13 +1434,24 @@ export const screenshotBgHandler = async ({
     // ADR-026 §3 / §2.2(c) exception: mode='background' keeps the inline image
     // (passing mode='background' IS the pixel request → wantInline=true) AND
     // additionally persists + attaches a by-ref link so re-viewing later is cheap.
+    // Public #1068: the capture's geometry, from the values the text was made from. Public #1070: saved with it too.
+    const structuredBg = {
+      dotByDot,
+      origin: structuredOrigin,
+      scale: dotByDot ? (result.scale ?? 1) : null,
+      window: { hwnd: String(hwnd), title: foundTitle || effectiveTitle, rect: windowScreenRegion },
+      // The rect the image starts at (a WGC frame is the visible frame); origin = frameRect + the crop.
+      frameRect: frame ?? null,
+      captureSource: result.source,
+    };
+    const geometryBg = captureGeometry(structuredBg, windowIdentityFor);
     const { blocks, warning, captureId, uri } = buildImageBlocks({
       base64: result.base64,
       mimeType: result.mimeType,
       width: result.width,
       height: result.height,
       wantInline: true,
-      meta: { tag: foundTitle || effectiveTitle },
+      meta: { tag: foundTitle || effectiveTitle, ...(geometryBg && { geometry: geometryBg }) },
       // The default description says the text carries click coordinates; only the branch that
       // prints an origin does (win2 on 9ca8f5a4, internal #243; gate 2 on 2bee92aa).
       ...(!originPrinted && {
@@ -1472,15 +1487,7 @@ export const screenshotBgHandler = async ({
           type: "text" as const,
           text: captureBlockText({
             width: result.width, height: result.height, mimeType: result.mimeType, captureId, uri,
-            structured: {
-              dotByDot,
-              origin: structuredOrigin,
-              scale: dotByDot ? (result.scale ?? 1) : null,
-              window: { hwnd: String(hwnd), title: foundTitle || effectiveTitle, rect: windowScreenRegion },
-              // The rect the image starts at (a WGC frame is the visible frame); origin = frameRect + the crop.
-              frameRect: frame ?? null,
-              captureSource: result.source,
-            },
+            structured: structuredBg,
           }),
         },
       ],

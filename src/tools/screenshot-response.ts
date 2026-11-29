@@ -8,7 +8,7 @@
  * the tool result types — no native bindings (Codex review).
  */
 import { persistCapture } from "../engine/screenshot-cache.js";
-import type { CaptureMeta } from "../engine/screenshot-cache.js";
+import type { CaptureMeta, CaptureGeometry } from "../engine/screenshot-cache.js";
 import type { ContentBlock, ToolResult } from "./_types.js";
 
 /**
@@ -138,9 +138,15 @@ export function buildImageResponse(opts: {
    * and the click instructions.
    */
   structured?: Record<string, unknown>;
+  /** Public #1070 — the window's pid / process start time, saved with the geometry (native; injected to keep this module native-free). */
+  identify?: WindowIdentify;
 }): ToolResult {
-  const { textBlocks, structured, ...blockOpts } = opts;
-  const { blocks, warning, captureId, uri } = buildImageBlocks(blockOpts);
+  const { textBlocks, structured, identify, ...blockOpts } = opts;
+  // Public #1070: the same geometry is saved with the capture, so a click can name the capture instead of copying it.
+  const geometry = captureGeometry(structured, identify);
+  const { blocks, warning, captureId, uri } = buildImageBlocks(
+    geometry ? { ...blockOpts, meta: { ...blockOpts.meta, geometry } } : blockOpts,
+  );
   const texts: ContentBlock[] = textBlocks.map((t) => ({ type: "text", text: t }));
   if (structured) {
     texts.push({ type: "text", text: captureBlockText({ width: opts.width, height: opts.height, mimeType: opts.mimeType, captureId, uri, structured }) });
@@ -156,6 +162,30 @@ export function buildImageResponse(opts: {
     };
   }
   return { content: [...blocks, ...texts] };
+}
+
+export type WindowIdentify = (hwnd: string) => { pid: number; processStartTimeMs: number } | null;
+
+/**
+ * Public #1070 — the geometry saved with a capture, from the `{"capture": …}` values its reply carries, plus what
+ * tells its window from a later one given the same handle. Undefined when the values carry no origin key. A window
+ * whose rect could not be read is kept, with rect null, so a click on it is still checked against the window.
+ */
+export function captureGeometry(
+  structured: Record<string, unknown> | undefined,
+  identify?: WindowIdentify,
+): CaptureGeometry | undefined {
+  if (!structured || !("origin" in structured)) return undefined;
+  const origin = structured.origin as CaptureGeometry["origin"];
+  const scale = (structured.scale as number | null | undefined) ?? null;
+  const w = structured.window as { hwnd: string; title: string; rect: NonNullable<CaptureGeometry["window"]>["rect"] } | undefined;
+  if (!w) return { origin, scale };
+  const ident = identify?.(w.hwnd) ?? null;
+  return {
+    origin,
+    scale,
+    window: { hwnd: w.hwnd, title: w.title, rect: w.rect ?? null, ...(ident && { pid: ident.pid, processStartTimeMs: ident.processStartTimeMs }) },
+  };
 }
 
 /** Public #1068 — the `{"capture": {…}}` JSON text block of an image reply: size, captureId / uri, then the geometry. */

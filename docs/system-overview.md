@@ -145,6 +145,7 @@ Other replies get no `structuredContent`. Claude Code (measured on 2.1.332) pass
 - `origin` is the coordinates the text gives, and `null` where it gives none. A full-screen dot-by-dot capture (the text says "no origin offset") is the primary monitor, at `(0, 0)`; a capture that is not dot-by-dot has `null`.
 - `frameRect` is the rect the image starts at: the window's rect, or its visible frame for a composition-surface (WGC) capture, which excludes the invisible resize border; `origin` = `frameRect` + the crop. Compare `origin` with `frameRect`, not with `window.rect`.
 - `scale` is `1` for a 1:1 dot-by-dot capture, less than 1 when `dotByDotMaxDimension` downscaled it (screen = origin + image / scale; unrounded in the JSON, rounded to 4 decimal places in the text), and `null` for a capture that is not dot-by-dot.
+- `captureId` can be passed to `mouse_click` / `mouse_drag` instead of `origin` and `scale` (see Mouse).
 - A reply that carries `structuredContent` sends its JSON twice, as text and as `structuredContent`. On Claude Code (as measured) the model sees one of the two; a client that forwards both to its model spends tokens on both.
 
 ---
@@ -429,8 +430,19 @@ mouse_click(x, y, homing=false)             # correction off
 
 The cache is refreshed automatically by `screenshot` / `desktop_discover` / `focus_window` / `workspace_snapshot`. A 60-second TTL keeps HWND reuse from steering the wrong window.
 
+**Clicking in a capture (`captureId`, public #1070):** pass a screenshot's `captureId` (or its `screenshot://by-ref/` uri) and pixels of that image. The server places them from the origin and scale saved with the capture, in the window it was taken of, which is brought forward by handle (not by title). If that window has moved or resized since, the point is carried with its corner and the reply says so:
+
+```json
+{ "ok": true, "action": "click", "at": { "x": 220, "y": 340 },
+  "capture": { "captureId": "…", "image": { "x": 40, "y": 60 }, "windowMoved": { "dx": 30, "dy": -10 }, "corrected": true } }
+```
+
+- `windowMoved: {dx, dy}` is added when the window's corner moved, and `windowResized: {from, to}` when its size changed (the contents may have reflowed, so check the result). With either, `corrected` says whether the offset was applied: `false` with `homing:false`. `windowRectUnread: true` means the window's rectangle could not be read, so nothing was corrected.
+- Refused before anything is clicked: `CaptureWindowGone` (the window was closed, or its handle now names a window of another process or a restarted one), `CaptureWindowMinimized` (still minimized when the click would be made: `homing:false`, or restoring was refused), `CaptureNotFound` (pruned or mistyped), `CaptureHasNoOrigin` (the capture's reply gave no origin: take it with `dotByDot:true`), and `InvalidArgs` for a pixel outside the image, `captureId` with `origin` or `scale`, or, for a window capture, an `hwnd` that is not the capture's window. A `windowTitle` that names another window, and `elementName` / `elementId`, are not used and are reported in `hints.warnings`; `narrate:'rich'` withholds its diff (`capture_target_unknown`).
+- A display or full-screen capture has no window: its pixels are placed from its origin alone.
+
 #### `mouse_drag`
-Drag (startX,startY) → (endX,endY). When homing is active, the end-point gets the same delta as the start. Both endpoints are guarded; cross-window / desktop drags are blocked unless `allowCrossWindowDrag:true`.
+Drag (startX,startY) → (endX,endY). When homing is active, the end-point gets the same delta as the start. With `captureId`, both ends are pixels of that capture (reply `capture.from` / `capture.to`). Both endpoints are guarded; cross-window / desktop drags are blocked unless `allowCrossWindowDrag:true`.
 
 #### `scroll`
 The unified scroll dispatcher. `scroll(action='raw')` takes `direction` (`up` / `down` / `left` / `right`) and `amount` (step count, internally multiplied by 3 because nut-js's single step is tiny). The richer `action='to_element'` / `'smart'` / `'capture'` modes are documented under **Macro / scroll** and **SmartScroll** below.
