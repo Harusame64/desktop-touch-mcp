@@ -15,7 +15,7 @@ import { getElementBounds } from "../engine/uia-bridge.js";
 import { WindowExcludedError } from "../engine/tool-exclusion.js";
 import { evaluateInTab, portForTab, listTabsLight } from "../engine/cdp-bridge.js";
 import { getProcessIdentityByPid } from "../engine/win32.js";
-import { open as fsOpen, stat as fsStat } from "node:fs/promises";
+import { open as fsOpen } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -585,22 +585,24 @@ function probeFileContains(path: string, matcher: { test(s: string): boolean }, 
   };
   const reset = () => { offset = 0; lineStart = 0; carry = Buffer.alloc(0); lastTail = null; enc = null; anchor = Buffer.alloc(0); };
   return async () => {
-    let st;
+    // Opened first and asked through the handle, so what is measured is what is read (CodeQL js/file-system-race).
+    let fh;
     try {
-      st = await fsStat(path);
+      fh = await fsOpen(path, "r");
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
+      if (code === "EISDIR") throw new Error(`InvalidArgs: target.path is a folder, not a file: ${JSON.stringify(path)}`, { cause: e });
       write(look, code === "ENOENT" ? { why: "file_not_found" } : { why: "file_unreadable", error: String(e) });
       if (offset < 0 && code === "ENOENT") offset = fromOffset ?? 0;
       return null;
     }
-    if (st.isDirectory()) throw new Error(`InvalidArgs: target.path is a folder, not a file: ${JSON.stringify(path)}`);
-    const id = `${st.dev}:${st.ino}:${st.birthtimeMs}`;
-    if (offset < 0) { offset = fromOffset ?? st.size; lineStart = offset; identity = id; }
-    if (id !== identity || st.size < offset) { reset(); identity = id; }
-    let fh;
+    let size: number;
     try {
-      fh = await fsOpen(path, "r");
+      const st = await fh.stat();
+      if (st.isDirectory()) throw new Error(`InvalidArgs: target.path is a folder, not a file: ${JSON.stringify(path)}`);
+      const id = `${st.dev}:${st.ino}:${st.birthtimeMs}`;
+      if (offset < 0) { offset = fromOffset ?? st.size; lineStart = offset; identity = id; }
+      if (id !== identity || st.size < offset) { reset(); identity = id; }
       if (anchor.length > 0) {
         const now = Buffer.alloc(anchor.length);
         const { bytesRead } = await fh.read(now, 0, anchor.length, offset - anchor.length);
@@ -641,14 +643,16 @@ function probeFileContains(path: string, matcher: { test(s: string): boolean }, 
         if (b.length > MAX_CARRY) { lineStart += b.length; b = Buffer.alloc(0); }
         carry = Buffer.from(b);
       }
+      size = st.size;
     } catch (e) {
+      if (e instanceof Error && e.message.startsWith("InvalidArgs:")) throw e;
       write(look, { why: "file_unreadable", error: String(e) });
       return null;
     } finally {
-      await fh?.close().catch(() => undefined);
+      await fh.close().catch(() => undefined);
     }
     // A last line with no newline: only when the file was read to its end and the line stayed as it was for a look.
-    if (offset >= st.size && carry.length > 0) {
+    if (offset >= size && carry.length > 0) {
       const tail = decode(carry);
       if (tail === lastTail && matcher.test(tail)) return { path, matchedLine: cut(tail), offset: lineStart + carry.length };
       lastTail = tail;
