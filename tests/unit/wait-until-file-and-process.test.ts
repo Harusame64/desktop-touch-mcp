@@ -191,6 +191,12 @@ describe("wait_until(file_contains)", () => {
     expect((await wait("file_contains", { path: f, pattern: "ready" })).observed?.matchedLine).toBe("ready");
   });
 
+  it("reads a one-byte status file that cannot be the start of a byte-order mark", async () => {
+    const f = join(dir, "status");
+    writeFileSync(f, "1");
+    expect((await wait("file_contains", { path: f, pattern: "1", fromOffset: 0 })).observed).toMatchObject({ matchedLine: "1", offset: 1 });
+  });
+
   it.each([
     [{ pattern: "x" }, "target.path and target.pattern"],
     [{ path: "relative.log", pattern: "x" }, "absolute path"],

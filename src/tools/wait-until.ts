@@ -621,9 +621,12 @@ function probeFileContains(path: string, matcher: { test(s: string): boolean }, 
         const { bytesRead } = await fh.read(head, 0, 3, 0);
         // Decided only once the header can be read whole (codex on #1071): a log empty when the wait starts may yet
         // open with a UTF-16LE mark, and a UTF-8 mark may arrive in two writes.
-        const undecided = bytesRead < 2 || (bytesRead < 3 && head[0] === 0xef && head[1] === 0xbb);
+        // Only bytes that could still be the start of a mark wait (codex on #1071: a status file holding "1" is read).
+        const undecided = bytesRead === 0
+          || (bytesRead === 1 && (head[0] === 0xff || head[0] === 0xef))
+          || (bytesRead === 2 && head[0] === 0xef && head[1] === 0xbb);
         if (undecided) { write(look, { why: "no_match", offset: lineStart }); return null; }
-        enc = head[0] === 0xff && head[1] === 0xfe ? "utf16le" : "utf8";
+        enc = bytesRead >= 2 && head[0] === 0xff && head[1] === 0xfe ? "utf16le" : "utf8";
         const bom = enc === "utf16le" ? 2 : bytesRead === 3 && head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0;
         if (offset < bom) { offset = bom; lineStart = bom; }
       }
