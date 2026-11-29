@@ -18,7 +18,7 @@ export class WindowMinimizedError extends Error {
   readonly where: string;
   constructor(where: string) {
     const detail =
-      "This window is minimized: a capture of it is only its caption buttons, and its text and controls are not " +
+      "This window is minimized: a capture of it would be only its caption buttons, and its text and controls are not " +
       "where they are reported. Nothing was captured. Restore it, then capture it again.";
     // `WindowMinimized:` declares the code to `classify` (`_errors.ts`), as `WindowFrozen:` does.
     super(`WindowMinimized: ${detail}`);

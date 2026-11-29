@@ -246,7 +246,7 @@ function earnedAdvice(look: LastLook): string[] {
   } else if (why === "file_unreadable") {
     lines.push("The file could not be read — the error is in context.lastLook.error. Check the path and its permissions");
   } else if (why === "no_match") {
-    lines.push("The file was read and no new line matched target.pattern — context.lastLook.offset is how far it was read. Pass that as target.fromOffset to go on from there, or fromOffset:0 to search the lines already written");
+    lines.push("The file was read and no new line matched target.pattern — context.lastLook.offset is how far it was read. Pass that as target.fromOffset to go on from there, or target.fromOffset:0 to search the lines already written");
   } else if (why === "process_running") {
     lines.push("The process was still running at the deadline. Increase timeoutMs, or close the app first");
   }
@@ -844,13 +844,13 @@ export const waitUntilHandler = async ({ condition, target, timeoutMs, intervalM
           const w = findWindow(target.windowTitle);
           if (!w) {
             return failCode("WindowNotFound", `process_exited: no window matches ${JSON.stringify(target.windowTitle)}, so there is no process to wait for`, {
-              suggest: ["Check the title with {tool:list_window_titles}, or pass target.pid", "If the window has already closed, the process may have exited: use window_disappears to wait for a window"],
+              suggest: ["Check the title with {tool:list_window_titles}, or pass target.pid", "If the window has already closed, its process may already have exited: check with {tool:list_window_titles} before waiting on it again"],
             });
           }
           pid = getWindowProcessId(w.hwnd);
           if (!pid) {
             return failCode("WindowNotFound", `process_exited: the window ${JSON.stringify(w.title)} closed, or its process could not be read, as it was found`, {
-              suggest: ["Wait with window_disappears instead, or pass target.pid"],
+              suggest: ["The window closed as it was found, so its process may already have exited. Pass target.pid to wait on the process itself"],
             });
           }
         }
@@ -966,6 +966,7 @@ export function registerWaitUntilTool(server: McpServer): void {
         "wait_until({condition:'element_matches', target:{by:'text', pattern:'Submit', scope:'#checkout-form'}})",
         "wait_until({condition:'url_matches', target:{pattern:'/dashboard'}, timeoutMs:15000})",
         "wait_until({condition:'url_matches', target:{pattern:'^https://app\\\\.example\\\\.com/orders/[0-9]+$', regex:true}})",
+        "wait_until({condition:'process_exited', target:{windowTitle:'Installer'}, timeoutMs:30000})",
         "wait_until({condition:'file_contains', target:{path:'C:\\\\app\\\\log\\\\app.log', pattern:'ready'}, timeoutMs:30000})",
       ],
     }),
