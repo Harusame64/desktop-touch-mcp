@@ -151,6 +151,8 @@ describe("screenshotHandler - detail='som' mode", () => {
 
   it("should delegate title search to runSomPipeline when resolveWindowTarget returns null", async () => {
     mockResolveWindowTarget.mockResolvedValue(null);
+    // Public #1067: the list is read to see whether a minimized window is among the matches (none here).
+    mockEnumWindowsInZOrder.mockReturnValue([{ hwnd: 77n, title: "My App (Actual)", isMinimized: false }]);
     mockRunSomPipeline.mockResolvedValue({
       elements: [],
       somImage: null,
@@ -173,7 +175,6 @@ describe("screenshotHandler - detail='som' mode", () => {
 
     // Handler passes null hwnd; runSomPipeline handles its own window search
     expect(mockRunSomPipeline).toHaveBeenCalledWith("My App", null, "ja", 2, "auto", false);
-    expect(mockEnumWindowsInZOrder).not.toHaveBeenCalled();
     // window field must reflect the full resolved title, not the partial input
     const textContent = JSON.parse(result.content[0].text);
     expect(textContent.window).toBe("My App (Actual)");
