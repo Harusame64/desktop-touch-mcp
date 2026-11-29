@@ -234,6 +234,24 @@ describe.skipIf(!CHROME_AVAILABLE)("smart scroll refuses only a hidden box in th
   });
 
 
+  it("lets through an empty anchor on screen on a page that hides sideways overflow", async () => {
+    await load(S("body{overflow-x:hidden}") + `<div style="width:150vw;height:10px"></div><a id="t"></a>` + F);
+    expect((await scroll()).ok).toBe(true);
+  });
+
+  it("does not blame a locked page for a target with no box (display:none)", async () => {
+    await load(S("body{overflow:hidden}") + F + `<div id="t" style="display:none">gone</div>`);
+    expect((await scroll()).code).not.toBe("OverflowHiddenAncestor");
+  });
+
+  it("judges a hidden box under transform:scale by what it shows on screen", async () => {
+    // 300px tall in its own units, 150px on screen; the target is 400px down, 200px on screen, below what it shows.
+    await load(S("") + `<div style="transform:scale(0.5);transform-origin:0 0"><div id="box" style="height:300px;overflow:hidden"><div style="height:400px"></div>${T}${F}</div></div>`);
+    const r = await scroll();
+    expect(r.code).toBe("OverflowHiddenAncestor");
+    expect((await where()).box).toBe(0);
+  });
+
   it("does not scroll a locked page to clear a band over the target", async () => {
     await load(S("body{overflow:hidden}#bar{position:fixed;top:0;left:0;right:0;height:60px;background:#333}") + `<div id="bar"></div><div style="height:100px"></div>${T}${F}`);
     // Put the target under the bar: the page cannot be scrolled by a person, so it is moved here by script.

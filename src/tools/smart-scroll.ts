@@ -185,7 +185,7 @@ async function tryCdp(params: {
     // room, of body as the page's own scroll box, or of a locked window, so one of them would have to scroll. A box that holds it without clipping it (news.ycombinator.com's td.title) is not in
     // the way; a page locked by html's or body's overflow:hidden is, though the ancestor walk above skips body and html.
     // The answer says which box, and what the caller can do next.
-    const hidden = await findHiddenScrollersCdp(target, tab, port, inline);
+    const hidden = await findHiddenScrollersCdp(target, tab, port, inline, expandHidden);
     const inTheWay = hidden.blocking[0];
     if (inTheWay && !expandHidden) {
       const lockedPage = inTheWay.kind === "page" && inTheWay.axis === "y";

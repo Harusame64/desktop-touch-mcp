@@ -2009,17 +2009,21 @@ export async function findHiddenScrollersCdp(
   selector: string,
   tabId: string | null = null,
   port = DEFAULT_CDP_PORT,
-  /** The block alignment scrollIntoView will be asked for: where an auto scroller puts the target on y. */
+  /** The block alignment the caller asked for: where an auto scroller puts the target on y. */
   align: "start" | "center" | "end" | "nearest" = "center",
+  /** expandHidden: the caller keeps its alignment on a locked page (smart-scroll asks 'nearest' only without it). */
+  allowHidden = false,
 ): Promise<{ blocking: HiddenScroller[]; pageLocked: boolean }> {
   const expr = `
 (function() {
   const sel = ${jsLiteral(selector)};
-  const align = ${jsLiteral(align)};
+  const asked = ${jsLiteral(align)}, allowHidden = ${allowHidden ? "true" : "false"};
   const none = { blocking: [], pageLocked: false };
   if (sel === 'body' || sel === 'html') return none;
   const el = document.querySelector(sel);
   if (!el) return none;
+  // No box (display:none): nothing here can tell; the final read answers it (clipCheck 'no-box').
+  if (el.getClientRects().length === 0) return none;
   const get = function(proto, name) { return Object.getOwnPropertyDescriptor(proto, name).get; };
   const pn = get(Node.prototype, 'parentNode'), host = get(ShadowRoot.prototype, 'host');
   const sH = get(Element.prototype, 'scrollHeight'), cH = get(Element.prototype, 'clientHeight');
@@ -2058,22 +2062,38 @@ export async function findHiddenScrollersCdp(
   // Refused only when it is plainly out of reach: on an axis the box can scroll, none of the target is in its view.
   // Part of it shown (an ellipsis link, a row cut by the edge) is let through and scrolled as before: foreseeing where
   // scrollIntoView puts it to the pixel took three /code-review rounds of new edges (the user chose this, #437).
-  const outside = function(lo, hi, vlo, vhi) { return Math.min(hi, vhi) - Math.max(lo, vlo) <= 0; };
-  const judge = function(name, kind, room, view) {
+  // A box with no height or width (an empty anchor, an hr) is inside when its edge is (/code-review).
+  const outside = function(lo, hi, vlo, vhi) {
+    if (hi - lo <= 0) return lo < vlo || lo > vhi;
+    return Math.min(hi, vhi) - Math.max(lo, vlo) <= 0;
+  };
+  const judge = function(name, kind, room, view, values) {
     if (!room.y && !room.x) return;
     const y = room.y && outside(r.top, r.bottom, view.top, view.bottom);
     const x = room.x && outside(r.left, r.right, view.left, view.right);
-    if (y || x) out.blocking.push({ box: name, kind: kind, axis: y ? 'y' : 'x', value: kind === 'page' ? pageValue : 'hidden' });
+    if (y || x) out.blocking.push({ box: name, kind: kind, axis: y ? 'y' : 'x', value: values ? (y ? values.y : values.x) : 'hidden' });
   };
+  // client sizes are in the box's own units; under a transform:scale its rect is not (/code-review).
+  const oH = get(HTMLElement.prototype, 'offsetHeight'), oW = get(HTMLElement.prototype, 'offsetWidth');
   const boxView = function(n) {
-    const b = rectOf.call(n), top = b.top + cT.call(n), left = b.left + cL.call(n);
-    return { top: top, bottom: top + cH.call(n), left: left, right: left + cW.call(n) };
+    const b = rectOf.call(n), h = n instanceof HTMLElement ? oH.call(n) : 0, w = n instanceof HTMLElement ? oW.call(n) : 0;
+    const ky = h > 0 ? b.height / h : 1, kx = w > 0 ? b.width / w : 1;
+    const top = b.top + cT.call(n) * ky, left = b.left + cL.call(n) * kx;
+    return { top: top, bottom: top + cH.call(n) * ky, left: left, right: left + cW.call(n) * kx };
   };
   const roomOf = function(n, cs) {
     return { y: cs.overflowY === 'hidden' && sH.call(n) - cH.call(n) > 1, x: cs.overflowX === 'hidden' && sW.call(n) - cW.call(n) > 1 };
   };
   const scrolls = function(v) { return v === 'auto' || v === 'scroll' || v === 'overlay'; };
   const html = document.documentElement, body = document.body;
+  const hs = getComputedStyle(html), bs = body ? getComputedStyle(body) : hs, se = document.scrollingElement;
+  const vis = function(cs) { return cs.overflowX === 'visible' && cs.overflowY === 'visible'; };
+  // The window takes html's overflow, or body's when html's is visible.
+  const src = vis(hs) ? bs : hs, lock = function(v) { return v === 'hidden' || v === 'clip'; };
+  // The window cannot be scrolled up or down by a person: the caller then aligns 'nearest' so a target it shows stays
+  // put, and the auto scrollers below are judged by that alignment (/code-review: they were judged by 'center').
+  out.pageLocked = !!se && lock(src.overflowY) && sH.call(se) - cH.call(se) > 1;
+  const align = !allowHidden && out.pageLocked ? 'nearest' : asked;
   let pinned = false, steps = 0;
   for (let n = el; n && n !== html && n !== body && steps++ < 10000; n = up(n)) {
     const cs = getComputedStyle(n);
@@ -2092,8 +2112,6 @@ export async function findHiddenScrollersCdp(
     if (cs.position === 'fixed' && n instanceof HTMLElement && oP.call(n) === null) { pinned = true; break; }
   }
   if (pinned || !body) return out;
-  const hs = getComputedStyle(html), bs = getComputedStyle(body), se = document.scrollingElement;
-  const vis = function(cs) { return cs.overflowX === 'visible' && cs.overflowY === 'visible'; };
   // body is its own scroll box when html's overflow is not visible (so body's does not go to the window) and body's
   // is not either. In quirks mode body is then not the scrolling element; when it is, it scrolls the window.
   if (!vis(hs) && !vis(bs) && se !== body) {
@@ -2105,22 +2123,16 @@ export async function findHiddenScrollersCdp(
       if (sx) { const c = clampAxis(r.left, r.right, v.left, v.right, 'nearest'); r = { top: r.top, bottom: r.bottom, left: c[0], right: c[1] }; }
     }
   }
-  // The window takes html's overflow, or body's when html's is visible.
-  const src = vis(hs) ? bs : hs, lock = function(v) { return v === 'hidden' || v === 'clip'; };
-  let pageValue = null;
   if (se && (lock(src.overflowY) || lock(src.overflowX))) {
-    pageValue = lock(src.overflowY) ? src.overflowY : src.overflowX;
-    // The window cannot be scrolled up or down by a person: the caller aligns 'nearest' so a target it shows stays put.
-    out.pageLocked = lock(src.overflowY) && sH.call(se) - cH.call(se) > 1;
     judge(vis(hs) ? 'body' : 'html', 'page',
       { y: lock(src.overflowY) && sH.call(se) - cH.call(se) > 1, x: lock(src.overflowX) && sW.call(se) - cW.call(se) > 1 },
-      { top: 0, bottom: innerHeight, left: 0, right: innerWidth });
+      { top: 0, bottom: innerHeight, left: 0, right: innerWidth }, { y: src.overflowY, x: src.overflowX });
   }
   return out;
 })()`;
   // No catch: a read that fails must not read as "nothing hidden in the way" and scroll on this road. The handler then
-  // tries its next road (UIA, image) when it has a windowTitle: those move the page by wheel, as a person does, and a
-  // locked page does not move for them (win2, #437).
+  // tries its next road (UIA, image) when it has a windowTitle, which has no overflow:hidden check: UIA's ScrollPattern
+  // can move a hidden box. That road is taken only when this read fails, as it was before #437.
   const r = await evaluateInTab(expr, tabId, port) as { blocking: HiddenScroller[]; pageLocked: boolean } | null;
   if (!r || !Array.isArray(r.blocking) || typeof r.pageLocked !== "boolean") throw new Error("hidden-scroller read returned no answer");
   return r;
