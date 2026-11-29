@@ -24,6 +24,7 @@ import type {
 } from "../engine/native-types.js";
 import { CHROMIUM_TITLE_RE } from "./workspace.js";
 import { ELEMENT_NAME_JS } from "./_element-name-js.js";
+import { PAGE_FRAME_JS } from "./_page-frame-js.js";
 import { getSlotSnapshot } from "../engine/perception/hot-target-cache.js";
 import type { HotTargetSlot } from "../engine/perception/hot-target-cache.js";
 
@@ -505,7 +506,7 @@ export const desktopStateSchema = {
     ),
   includeDocument: coercedBooleanWithDefault(false)
     .describe(
-      "When true, add a `document` field with the focused Chrome tab's url, title, readyState, selection, and scroll position via CDP. " +
+      "When true, add a `document` field with the focused Chrome tab's url, title, readyState, selection, and scroll position via CDP, plus pageScroll {box, y, maxY} when body or an app shell scrolls the page instead of the document. " +
       "Phase 4: absorbs former get_document_state. Default false. Requires browser_open (CDP active); silently omitted on non-Chromium foreground."
     ),
   // ADR-017 — the boolean form. The equivalent `include: ['sessionContext']`
@@ -846,7 +847,7 @@ export const desktopStateHandler = async (args: {
       const tabExplicit = args.tabId !== undefined && args.tabId !== "";
       if (tabExplicit || isChromium) {
         try {
-          const expression = `(function(){return{url:location.href,title:document.title,readyState:document.readyState,selection:(window.getSelection&&String(window.getSelection()))||"",scroll:{x:window.scrollX,y:window.scrollY,maxY:Math.max(0,document.documentElement.scrollHeight-window.innerHeight)},viewport:{w:window.innerWidth,h:window.innerHeight}};})()`;
+          const expression = DOCUMENT_STATE_JS;
           // The tab's own port when none is given (gate 2 on #776, llm22 F13).
           extra.document = await evaluateInTab(expression, args.tabId ?? null, args.port ?? (tabExplicit ? portForTab(args.tabId) : _defaultPort));
         } catch (err) {
@@ -917,21 +918,64 @@ export const getHistoryHandler = async ({ n }: { n: number }): Promise<ToolResul
 // get_document_state — Chrome via CDP
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const getDocumentStateHandler = async ({ port, tabId }: { port: number; tabId?: string }): Promise<ToolResult> => {
+/**
+ * The page's state for desktop_state includeDocument and get_document_state. `scroll` is the document's, as before.
+ * `pageScroll` is added when the content at the window's centre scrolls in a box that is the page by PAGE_FRAME_JS's
+ * rule (the same as pageRatio's, #1064): body, or an app shell such as #app{overflow:auto}, across open shadow roots.
+ * An overflow:hidden box not scrolled yet, which a person cannot scroll, is not offered (internal #439). `box` is a
+ * label ('body', '#id', or the tag name), `y` / `maxY` the box's scrollTop and room in its own units. Only the content
+ * at the centre is looked at: a split layout whose centre is a pane that does not scroll gets no pageScroll.
+ *
+ * MEASURED on main 93778d5b (mac): a page whose body or #app{overflow:auto} was scrolled 2000 of 5531px answered
+ * scroll y 0, maxY 0, with nothing else to say where the page was.
+ *
+ * pageScroll's document members are read through Document.prototype, as PAGE_FRAME_JS does (a named element stands in
+ * otherwise); scroll / title / readyState read them as before.
+ */
+const DOCUMENT_STATE_JS = `(function() {
+  const scroll = { x: window.scrollX, y: window.scrollY, maxY: Math.max(0, document.documentElement.scrollHeight - window.innerHeight) };
+  let pageScroll;
   try {
-    const expression = `
-(function() {
+    ${PAGE_FRAME_JS}
+    const D = Document.prototype;
+    const cx = Math.floor(window.innerWidth / 2), cy = Math.floor(window.innerHeight / 2);
+    const hits = D.elementsFromPoint.call(document, cx, cy).slice(0, 20);
+    // Into open shadow roots, whose hits the document retargets to the host (a Lit app shell), as coversAt does.
+    const gSR = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot').get;
+    for (let i = 0; i < hits.length && hits.length < 60; i++) {
+      const sr = gSR.call(hits[i]);
+      if (sr && sr.elementsFromPoint) for (const h of sr.elementsFromPoint(cx, cy).slice(0, 20)) if (hits.indexOf(h) < 0) hits.push(h);
+    }
+    // Of the hits at the centre (a portal backdrop over an app shell is the shell's sibling), the box with the most room
+    // in window pixels, as the walk ranks them (codex on #1065: a scaled modal does not outrank the shell by layout px).
+    let best = null;
+    for (const h of hits) {
+      const f = __pageFrame(h, true);
+      if (f.box && (!best || f.rank > best.rank)) best = f;
+    }
+    if (best) {
+      const n = best.box, body = Object.getOwnPropertyDescriptor(D, 'body').get.call(document);
+      const id = Object.getOwnPropertyDescriptor(Element.prototype, 'id').get.call(n);
+      const tag = Object.getOwnPropertyDescriptor(Element.prototype, 'tagName').get.call(n).toLowerCase();
+      pageScroll = { box: n === body ? 'body' : id ? '#' + CSS.escape(id) : tag, y: best.y, maxY: best.maxY };
+    }
+  } catch (_) { pageScroll = undefined; }
   return {
     url: location.href,
     title: document.title,
     readyState: document.readyState,
     selection: (window.getSelection && String(window.getSelection())) || "",
-    scroll: { x: window.scrollX, y: window.scrollY, maxY: Math.max(0, document.documentElement.scrollHeight - window.innerHeight) },
+    scroll,
+    ...(pageScroll ? { pageScroll } : {}),
     viewport: { w: window.innerWidth, h: window.innerHeight },
   };
-})()
-`;
-    const r = await evaluateInTab(expression, tabId ?? null, port);
+})()`;
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const getDocumentStateHandler = async ({ port, tabId }: { port: number; tabId?: string }): Promise<ToolResult> => {
+  try {
+    const r = await evaluateInTab(DOCUMENT_STATE_JS, tabId ?? null, port);
     return ok(r);
   } catch (err) {
     return failWith(err, "get_document_state");
@@ -1149,7 +1193,7 @@ export function registerDesktopStateTools(server: McpServer): void {
         "Optional fields (default off): " +
         "includeCursor:true → cursor {x,y,monitorId} (richer than cursorPos). " +
         "includeScreen:true → screen {virtualScreen, displays[], displayCount, primaryIndex}. " +
-        "includeDocument:true → document {url, title, readyState, selection, scroll, viewport} via CDP (silently omitted on non-Chromium foreground). " +
+        "includeDocument:true → document {url, title, readyState, selection, scroll, pageScroll? {box, y, maxY} when body or an app shell scrolls the page instead of the document, viewport} via CDP (silently omitted on non-Chromium foreground). " +
         "includeSessionContext:true (or include:['sessionContext']) → sessionContext {origin, consoleSessionId, sessionLabel, sessionState, ownWinStation} for Terminal Services session classification (ADR-017, observability-only). " +
         "Chromium: cursorOverElement is null (UIA sparse); focusedElement may fall back to CDP document.activeElement; hints.focusedElementSource reports which path produced the row ('view' = engine-perception latest_focus, 'uia' = direct UIA query, 'cdp' = document.activeElement). " +
         "Does NOT enumerate descendants — use desktop_discover for actionable entity list and window list.",

@@ -16,6 +16,9 @@
  * /code-review: "the document whenever it has 1px of room" missed an app shell under body's default margin (16px of
  * document room against thousands in #app); any small scroller (a code block) or a clamped paragraph is not the page.
  *
+ * When a box is the page, the answer also carries it as `box`, with `y` / `maxY` (its scrollTop and room, in the box's
+ * own units), for desktop_state's `pageScroll` (internal #439); `box` is null otherwise.
+ *
  * DOM members are read through their prototypes, so a form's control named `scrollTop` cannot stand in for them; the
  * node's own member is the fallback where there is no DOM (a test's stand-in page), as SAFE_DOM_JS does. A box's verdict
  * is kept for the script's run, so browser_overview does not repeat the walk's style reads for every element.
@@ -62,11 +65,17 @@ export const PAGE_FRAME_JS = `
       return ok;
     };
     const roomOf = function(n, k) { return (read(gSH, n, 'scrollHeight') - read(gCH, n, 'clientHeight')) * (k || 1); };
-    return function(el) {
+    // withSelf, for desktop_state's probe at the window's centre: el itself may be the page (the probe lands on body
+    // when nothing else is there), and a box a person cannot scroll (overflow:hidden, not scrolled yet: an unscrolled
+    // hidden body) is not a candidate, so it cannot hide an app shell under it. A target's own scroll box is not its page.
+    const unscrolledHidden = function(n) {
+      return read(gST, n, 'scrollTop') <= 0 && typeof getComputedStyle === 'function' && getComputedStyle(n).overflowY === 'hidden';
+    };
+    return function(el, withSelf) {
       let best = null, bestRoom = se ? roomOf(se) : 0;
       for (let n = el, steps = 0; n && steps < 10000; steps++) {
         if (isEl(n)) {
-          if (n !== el && n !== docEl && n !== se && pageSized(n)) {
+          if ((withSelf || n !== el) && n !== docEl && n !== se && pageSized(n) && !(withSelf && unscrolledHidden(n))) {
             const room = roomOf(n, kOf(n));
             if (room > 1 && room > bestRoom) { best = n; bestRoom = room; }
           }
@@ -77,10 +86,13 @@ export const PAGE_FRAME_JS = `
           n = null;
         }
       }
-      if (!best) return { top: -(window.scrollY || 0), height: (se && read(gSH, se, 'scrollHeight')) || 1 };
+      if (!best) return { top: -(window.scrollY || 0), height: (se && read(gSH, se, 'scrollHeight')) || 1, box: null };
       // In window pixels: under a transform:scale the box's own lengths are scaled by its rect over its layout height.
-      const b = rectOf(best), k = kOf(best);
-      return { top: b.top + (read(gCT, best, 'clientTop') - read(gST, best, 'scrollTop')) * k, height: (read(gSH, best, 'scrollHeight') * k) || 1 };
+      // box / y / maxY: the box itself, and its scrollTop and room in its own units, for desktop_state's pageScroll
+      // (internal #439): what a caller sets scrollTop to. rank: its room in window pixels, which the walk compared.
+      const b = rectOf(best), k = kOf(best), st = read(gST, best, 'scrollTop');
+      return { top: b.top + (read(gCT, best, 'clientTop') - st) * k, height: (read(gSH, best, 'scrollHeight') * k) || 1,
+        box: best, y: st, maxY: Math.max(0, roomOf(best)), rank: bestRoom };
     };
   })();
 `;
