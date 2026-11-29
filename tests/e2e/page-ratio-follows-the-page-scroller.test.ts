@@ -94,6 +94,28 @@ describe.skipIf(!CHROME_AVAILABLE)("pageRatio follows the box that scrolls the p
     expect(r.pageRatio as number).toBeLessThan(0.55);
   });
 
+  it("an app shell is the page under body's default margin, which gives the document a few px of room", async () => {
+    await load(`<!doctype html><style>#app{height:100vh;overflow:auto}</style><div id="app">${F}${T}${F}</div>`);
+    const r = await smart();
+    expect(r.ok).toBe(true);
+    expect(r.pageRatio as number).toBeCloseTo(TOP, 2);
+  });
+
+  // The page's own answer for the document frame, for the cells where the document is the page.
+  const docRatio = () => evaluateInTab(`(() => { const b = document.querySelector('#t').getBoundingClientRect();
+    return Math.max(0, Math.min(1, (b.top + b.height / 2 + scrollY) / document.documentElement.scrollHeight)); })()`, null, PORT) as Promise<number>;
+
+  it("a small scroller on a page that fits the window is not the page", async () => {
+    // The link is near the pre's top, so its place on the page is not 0 or 1: in the pre's 1000px it would be about 0.
+    await load(S("") + `<div style="height:100px"></div><pre style="height:150px;overflow:auto;margin:0">${T}<div style="height:1000px"></div></pre><div style="height:100px"></div>`);
+    expect(await overviewRatio()).toBeCloseTo(await docRatio(), 2);
+  });
+
+  it("a clamped paragraph (overflow:hidden) is not the page", async () => {
+    await load(S("") + `<div style="height:100px"></div><p style="height:40px;overflow:hidden;margin:0">${T}<span style="display:block;height:200px"></span></p><div style="height:100px"></div>`);
+    expect(await overviewRatio()).toBeCloseTo(await docRatio(), 2);
+  });
+
   it("an inner list on a page that scrolls is measured against the page, as before", async () => {
     await load(S("#list{height:200px;overflow:auto}") + F + `<div id="list">${F}${T}</div>` + F);
     const r = await smart();

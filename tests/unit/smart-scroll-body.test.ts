@@ -191,7 +191,6 @@ describe("smart-scroll answers from where the target ended and what moved — in
       if (expr.includes("clipCheck")) return Promise.resolve(o.final);
       if (expr.includes("assignedSlot")) return Promise.resolve(offsets.shift());
       if (expr.includes("viewportTop")) return Promise.resolve({ ok: true, viewportTop: 0, viewportBottom: 10 });
-      if (expr.includes("clipCheck")) return Promise.resolve(o.final);
       return Promise.resolve(undefined);
     });
   }

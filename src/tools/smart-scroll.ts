@@ -363,9 +363,9 @@ async function tryCdp(params: {
     return 'in-view';
   };
   // The target's place in the page's content: the document's, or body's / an app shell's when they scroll it (#437).
+  // Read with the rect it goes with: the page can scroll, or the target be replaced, before the observer answers.
   ${PAGE_FRAME_JS}
-  const frame = __pageFrame(el);
-  const ratio = function(r) { return Math.max(0, Math.min(1, (r.top - frame.top) / frame.height)); };
+  const ratio = function(r, n) { const f = __pageFrame(n || el); return Math.max(0, Math.min(1, (r.top - f.top) / f.height)); };
   const r = el.getBoundingClientRect();
   const out = { viewportPosition: at(r), pageRatio: ratio(r), clipped: false, clipCheck: 'asked' };
   // Inside the window is not yet on screen: an ancestor (overflow:clip, clip-path, contain:paint, or a box the scroll
@@ -397,7 +397,7 @@ async function tryCdp(params: {
           const fu = unmeasured(fresh);
           const fr = fresh.getBoundingClientRect();
           clearTimeout(timer);
-          res(fu ? none(fu) : { viewportPosition: at(fr, e.rootBounds), pageRatio: ratio(fr), clipped: false, clipCheck: 'replaced' });
+          res(fu ? none(fu) : { viewportPosition: at(fr, e.rootBounds), pageRatio: ratio(fr, fresh), clipped: false, clipCheck: 'replaced' });
           return;
         }
       }
