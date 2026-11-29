@@ -405,8 +405,8 @@ async function tryCdp(params: {
       const now = u ? null : at(e.boundingClientRect, e.rootBounds);
       const answer = u ? none(u)
         : now !== 'in-view'
-          ? { viewportPosition: now, pageRatio: ratio(e.boundingClientRect), clipped: false, clipCheck: 'moved' }
-          : { viewportPosition: now, pageRatio: ratio(e.boundingClientRect), clipped: !(e.intersectionRatio > 0), clipCheck: 'asked' };
+          ? { viewportPosition: now, pageRatio: ratio(el.getBoundingClientRect()), clipped: false, clipCheck: 'moved' }
+          : { viewportPosition: now, pageRatio: ratio(el.getBoundingClientRect()), clipped: !(e.intersectionRatio > 0), clipCheck: 'asked' };
       clearTimeout(timer); res(answer);
     });
     timer = setTimeout(function() { o.disconnect(); out.clipCheck = 'no-answer'; res(out); }, 500);

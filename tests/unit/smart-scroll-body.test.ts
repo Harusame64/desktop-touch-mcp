@@ -109,6 +109,8 @@ describe("smart-scroll target='body' — ADR-018 Phase 3 / §5 R3 fix", () => {
     // a benign shape for each; these cells assert on the expression *sent*, not on what comes back.
     evaluateInTabMock.mockImplementation((expr: string) => {
       if (expr.includes("assignedSlot") && !expr.includes("clipCheck")) return Promise.resolve([0, 0, 0, 0]);
+      // The final read carries the page frame (scrollingElement too, internal #437): it is told by clipCheck.
+      if (expr.includes("clipCheck")) return Promise.resolve({ viewportPosition: "in-view", pageRatio: 0.5 });
       if (expr.includes("scrollIntoView") || expr.includes("scrollingElement")) {
         return Promise.resolve({ ok: true, viewportTop: 0, viewportBottom: 100 });
       }

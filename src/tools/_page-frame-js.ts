@@ -10,8 +10,8 @@
  * `__pageFrame(el)`: the box whose content is the page for `el`, as `{ top, height }` in window pixels: where that
  * content starts (above the window when scrolled) and how tall it is, read when called. Of the document and the boxes
  * holding `el` (across shadow roots and slots) that can scroll on y and are page-sized (their view at least half the
- * window's height), the one with the most room to scroll. overflow:hidden counts only for body, as its own scroll box.
- * The document when none can scroll.
+ * window's height), the one with the most room to scroll. overflow:hidden counts for body as its own scroll box, and
+ * for a box scrolled off its top (a shell the page scrolls by script). The document when none can scroll.
  *
  * /code-review: "the document whenever it has 1px of room" missed an app shell under body's default margin (16px of
  * document room against thousands in #app); any small scroller (a code block) or a clamped paragraph is not the page.
@@ -32,6 +32,14 @@ export const PAGE_FRAME_JS = `
     const rectOf = function(n) { return dom ? Element.prototype.getBoundingClientRect.call(n) : n.getBoundingClientRect(); };
     const isEl = function(n) { return dom ? n instanceof Element : !!n && n.nodeType === 1; };
     const isShadow = function(n) { return typeof ShadowRoot !== 'undefined' && n instanceof ShadowRoot; };
+    const dget = function(name) { return typeof Document !== 'undefined' ? Object.getOwnPropertyDescriptor(Document.prototype, name).get : null; };
+    // Through Document's getters: a named element (<img name="scrollingElement">) stands in for the document's own.
+    const gSE = dget('scrollingElement'), gDE = dget('documentElement'), gBody = dget('body');
+    const docEl = read(gDE, document, 'documentElement'), body = read(gBody, document, 'body');
+    const se = read(gSE, document, 'scrollingElement') || docEl;
+    const oH = dom && typeof HTMLElement !== 'undefined' ? getter(HTMLElement.prototype, 'offsetHeight') : null;
+    // Page-sized: at least half the window's height (the document's when the window reads 0, a collapsed tab).
+    const half = ((window.innerHeight || (docEl && read(gCH, docEl, 'clientHeight')) || 0) / 2);
     const scroller = new Map();
     // Whether n scrolls the page's content on y: page-sized, and auto / scroll / overlay (or hidden, for body).
     const pageSized = function(n) {
@@ -39,19 +47,20 @@ export const PAGE_FRAME_JS = `
       let ok = false;
       if (typeof getComputedStyle === 'function') {
         const oy = getComputedStyle(n).overflowY;
-        const scrolls = oy === 'auto' || oy === 'scroll' || oy === 'overlay' || (oy === 'hidden' && n === document.body);
-        ok = scrolls && read(gCH, n, 'clientHeight') >= (window.innerHeight || 0) / 2;
+        // overflow:hidden counts for body, and for a box the page plainly scrolls by script (scrolled off its top).
+        const hidden = oy === 'hidden' && (n === body || read(gST, n, 'scrollTop') > 0);
+        const scrolls = oy === 'auto' || oy === 'scroll' || oy === 'overlay' || hidden;
+        ok = scrolls && half > 0 && read(gCH, n, 'clientHeight') >= half;
       }
       scroller.set(n, ok);
       return ok;
     };
     const roomOf = function(n) { return read(gSH, n, 'scrollHeight') - read(gCH, n, 'clientHeight'); };
     return function(el) {
-      const se = document.scrollingElement || document.documentElement;
       let best = null, bestRoom = se ? roomOf(se) : 0;
       for (let n = el, steps = 0; n && steps < 10000; steps++) {
         if (isEl(n)) {
-          if (n !== el && n !== document.documentElement && n !== se && pageSized(n)) {
+          if (n !== el && n !== docEl && n !== se && pageSized(n)) {
             const room = roomOf(n);
             if (room > 1 && room > bestRoom) { best = n; bestRoom = room; }
           }
@@ -63,7 +72,9 @@ export const PAGE_FRAME_JS = `
         }
       }
       if (!best) return { top: -(window.scrollY || 0), height: (se && read(gSH, se, 'scrollHeight')) || 1 };
-      return { top: rectOf(best).top + read(gCT, best, 'clientTop') - read(gST, best, 'scrollTop'), height: read(gSH, best, 'scrollHeight') || 1 };
+      // In window pixels: under a transform:scale the box's own lengths are scaled by its rect over its layout height.
+      const b = rectOf(best), lh = oH && best instanceof HTMLElement ? oH.call(best) : 0, k = lh > 0 ? b.height / lh : 1;
+      return { top: b.top + (read(gCT, best, 'clientTop') - read(gST, best, 'scrollTop')) * k, height: (read(gSH, best, 'scrollHeight') * k) || 1 };
     };
   })();
 `;

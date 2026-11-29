@@ -40,7 +40,10 @@ async function smart() {
 async function overviewRatio(): Promise<number> {
   const r = await browserGetInteractiveHandler({ types: ["link"], inViewportOnly: false, maxResults: 50, port: PORT, includeContext: false });
   const text = (r.content[0] as { text: string }).text;
-  const items = JSON.parse(text.slice(text.indexOf("["), text.lastIndexOf("]") + 1)) as Array<{ selector: string; pageRatio: number }>;
+  // The items are the JSON array that opens a line of its own and closes before the next blank line.
+  const m = /^\[[\s\S]*?^\]/m.exec(text);
+  if (!m) throw new Error(`no items array in: ${text.slice(0, 200)}`);
+  const items = JSON.parse(m[0]) as Array<{ selector: string; pageRatio: number }>;
   return items.find((i) => i.selector === "#t")!.pageRatio;
 }
 
@@ -128,6 +131,23 @@ describe.skipIf(!CHROME_AVAILABLE)("pageRatio follows the box that scrolls the p
     // Measured against #list it would be near 1.
     expect(r.pageRatio as number).toBeGreaterThan(0.4);
     expect(r.pageRatio as number).toBeLessThan(0.6);
+  });
+
+  it("a window-tall overflow:hidden shell the page scrolls by script is the page", async () => {
+    await load(S("html,body{overflow:hidden;height:100%}#app{height:100%;overflow:hidden}") + `<div id="app">${F}${T}${F}</div>`);
+    await evaluateInTab(`document.querySelector('#app').scrollTop = 2800; 1`, null, PORT);
+    expect(await overviewRatio()).toBeCloseTo(CENTRE, 2);
+  });
+
+  it("a shell under transform:scale is measured in window pixels", async () => {
+    await load(S("html,body{overflow:hidden;height:100%}#app{height:100vh;overflow:auto;transform:scale(0.5);transform-origin:0 0}") + `<div id="app">${F}${T}${F}</div>`);
+    await evaluateInTab(`document.querySelector('#app').scrollTop = 2800; 1`, null, PORT);
+    expect(await overviewRatio()).toBeCloseTo(CENTRE, 2);
+  });
+
+  it("a named element standing in for document.scrollingElement does not change the page", async () => {
+    await load(S("") + `<img name="scrollingElement" width="1" height="1">` + F + T + F);
+    expect(await overviewRatio()).toBeCloseTo((3020 + 1) / 6041, 2);
   });
 
   it("an inner list on a page that scrolls is measured against the page, as before", async () => {
