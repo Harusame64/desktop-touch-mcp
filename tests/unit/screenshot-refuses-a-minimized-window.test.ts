@@ -219,3 +219,80 @@ describe("what is not refused, and which refusal comes first (#1067, /code-revie
     }
   });
 });
+
+describe("public #1068 — a window capture carries its geometry as one JSON block, the same values as its text", () => {
+  it("dotByDot: origin and scale match the text, with the captured window's own title and the captureId", async () => {
+    wire(false);
+    // Found by the part "Ruffle" of its title, so the searched text and the window's own title differ.
+    mockResolveWindowTarget.mockResolvedValue(null);
+    mockCaptureWindowWithFallback.mockResolvedValue({
+      base64: Buffer.from("img").toString("base64"), mimeType: "image/webp", width: 862, height: 752, source: "printwindow",
+    });
+    const r = await screenshotHandler({ ...baseArgs, windowTitle: "Ruffle", detail: "image", dotByDot: true } as never) as {
+      content: Array<{ type: string; text?: string }>; structuredContent?: unknown;
+    };
+    const header = r.content.find((b) => b.type === "text" && b.text?.startsWith("Screenshot"))!.text!;
+    const m = /origin: \((-?\d+), (-?\d+)\)/.exec(header)!;
+    const cap = JSON.parse(r.content.find((b) => b.type === "text" && b.text?.startsWith('{"capture"'))!.text!).capture;
+    expect(cap).toMatchObject({
+      width: 862, height: 752, dotByDot: true,
+      origin: { x: Number(m[1]), y: Number(m[2]) }, scale: 1,
+      // The window's own title, not the "Ruffle" searched for (/code-review).
+      window: { hwnd: String(game.hwnd), title: game.title }, captureSource: "printwindow",
+    });
+    expect(typeof cap.captureId).toBe("string");
+    // The image and the prose reach the model: no structuredContent stands in for them.
+    expect(r.structuredContent).toBeUndefined();
+  });
+});
+
+describe("public #1068 — the capture block on the background and full-screen roads", () => {
+  const capBlock = (r: { content: Array<{ type: string; text?: string }> }) =>
+    JSON.parse(r.content.find((b) => b.type === "text" && b.text?.startsWith('{"capture"'))!.text!).capture;
+
+  it("background, dotByDot with a sub-crop: origin is the window's corner plus the crop, as the text says", async () => {
+    wire(false);
+    mockCaptureWindowBackground.mockResolvedValue({
+      base64: Buffer.from("img").toString("base64"), mimeType: "image/webp", width: 300, height: 200, source: "printwindow",
+    });
+    const r = await screenshotBgHandler({
+      windowTitle: "Ruffle", maxDimension: 768, dotByDot: true, grayscale: false, webpQuality: 60, fullContent: false,
+      region: { x: 40, y: 30, width: 300, height: 200 },
+    }) as { content: Array<{ type: string; text?: string }> };
+    const header = r.content.find((b) => b.type === "text" && b.text?.includes("origin:"))!.text!;
+    const m = /origin: \((-?\d+), (-?\d+)\)/.exec(header)!;
+    expect(capBlock(r)).toMatchObject({
+      dotByDot: true, origin: { x: Number(m[1]), y: Number(m[2]) }, scale: 1, window: { hwnd: String(game.hwnd), rect: game.region },
+    });
+    expect(capBlock(r).origin).toEqual({ x: game.region.x + 40, y: game.region.y + 30 });
+    expect(capBlock(r).frameRect).toEqual(game.region);
+  });
+
+  it("background through WGC: frameRect is the visible frame, so origin minus frameRect is the crop (win2 on #1076)", async () => {
+    wire(false);
+    const visible = { x: game.region.x + 7, y: game.region.y, width: game.region.width - 14, height: game.region.height - 7 };
+    mockVisibleFrame.mockReturnValue(visible);
+    mockCaptureWindowBackground.mockResolvedValue({
+      base64: Buffer.from("img").toString("base64"), mimeType: "image/webp", width: 300, height: 200, source: "wgc",
+    });
+    const r = await screenshotBgHandler({
+      windowTitle: "Ruffle", maxDimension: 768, dotByDot: true, grayscale: false, webpQuality: 60, fullContent: true,
+      region: { x: 20, y: 40, width: 300, height: 200 },
+    }) as { content: Array<{ type: string; text?: string }> };
+    const cap = capBlock(r);
+    expect(cap.frameRect).toEqual(visible);
+    expect(cap.window.rect).toEqual(game.region);
+    expect({ x: cap.origin.x - cap.frameRect.x, y: cap.origin.y - cap.frameRect.y }).toEqual({ x: 20, y: 40 });
+  });
+
+  it("full screen, dotByDot without a region: the primary monitor's corner (0, 0); with a region, its corner", async () => {
+    // No window named: an earlier cell's resolved window must not stand in for one.
+    mockResolveWindowTarget.mockResolvedValue(null);
+    const { captureScreen } = await import("../../src/engine/image.js");
+    vi.mocked(captureScreen).mockResolvedValue({ base64: Buffer.from("img").toString("base64"), mimeType: "image/webp", width: 1920, height: 1080 } as never);
+    const full = await screenshotHandler({ ...baseArgs, detail: "image", dotByDot: true } as never) as { content: Array<{ type: string; text?: string }> };
+    expect(capBlock(full)).toMatchObject({ dotByDot: true, origin: { x: 0, y: 0 }, scale: 1 });
+    const part = await screenshotHandler({ ...baseArgs, detail: "image", dotByDot: true, region: { x: -1920, y: 100, width: 800, height: 600 } } as never) as { content: Array<{ type: string; text?: string }> };
+    expect(capBlock(part).origin).toEqual({ x: -1920, y: 100 });
+  });
+});

@@ -129,6 +129,26 @@ Result<Vec<UiElement>> → napi Promise → JavaScript
 
 ---
 
+## Structured replies (`structuredContent`)
+
+A reply that is one JSON text block also carries that object as `structuredContent` (public #1068), made from the final text, so a script can read the data without parsing text meant for the model.
+
+Other replies get no `structuredContent`. Claude Code (measured on 2.1.332) passes a reply's `structuredContent` to the model instead of its content, so an image, prose, or a second block would not reach the model. Image replies from `screenshot` (window, display, full screen and `mode='background'`) carry the capture's geometry as one JSON text block in the content instead; `detail='som'`, `diffMode` frames and `scroll(action='capture')` do not include it yet:
+
+```json
+{ "capture": { "width": 862, "height": 752, "mimeType": "image/webp", "captureId": "…", "uri": "screenshot://by-ref/…",
+  "dotByDot": true, "origin": { "x": 100, "y": 80 }, "scale": 1,
+  "window": { "hwnd": "4242", "title": "Ruffle - game.swf", "rect": { "x": 100, "y": 80, "width": 862, "height": 752 } },
+  "frameRect": { "x": 100, "y": 80, "width": 862, "height": 752 }, "captureSource": "printwindow" } }
+```
+
+- `origin` is the coordinates the text gives, and `null` where it gives none. A full-screen dot-by-dot capture (the text says "no origin offset") is the primary monitor, at `(0, 0)`; a capture that is not dot-by-dot has `null`.
+- `frameRect` is the rect the image starts at: the window's rect, or its visible frame for a composition-surface (WGC) capture, which excludes the invisible resize border; `origin` = `frameRect` + the crop. Compare `origin` with `frameRect`, not with `window.rect`.
+- `scale` is `1` for a 1:1 dot-by-dot capture, less than 1 when `dotByDotMaxDimension` downscaled it (screen = origin + image / scale; unrounded in the JSON, rounded to 4 decimal places in the text), and `null` for a capture that is not dot-by-dot.
+- A reply that carries `structuredContent` sends its JSON twice, as text and as `structuredContent`. On Claude Code (as measured) the model sees one of the two; a client that forwards both to its model spends tokens on both.
+
+---
+
 ## Action response shape (the `post` block)
 
 Every action tool (`mouse_click`, `keyboard(action='press')`, `click_element`, …) returns a `post` block on success.

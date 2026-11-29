@@ -14,6 +14,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 
 import { nativeMac } from "./engine/native-engine.js";
 import { SERVER_VERSION } from "./version.js";
+import { wrapHandlerArgWithStructuredContent } from "./utils/structured-content-wrap.js";
 import { macDesktopStateDescription, macDesktopStateHandler } from "./tools/mac/desktop-state.js";
 import {
   createMacFacade,
@@ -75,6 +76,11 @@ if (!nativeMac) {
       ].join("\n"),
     }
   );
+  // Public #1068: a reply that is one JSON text block also carries it as structuredContent, as on Windows.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const _originalTool = server.tool.bind(server) as (...args: any[]) => any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (server as any).tool = (...toolArgs: any[]) => _originalTool(...wrapHandlerArgWithStructuredContent(toolArgs));
 
   server.tool("desktop_state", macDesktopStateDescription, {}, async () =>
     macDesktopStateHandler({
