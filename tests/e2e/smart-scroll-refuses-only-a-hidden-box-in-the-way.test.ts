@@ -142,6 +142,11 @@ describe.skipIf(!CHROME_AVAILABLE)("smart scroll refuses only a hidden box in th
     expect(await scroll()).toMatchObject({ ok: true, scrolled: false });
   });
 
+  it("does not blame a locked page for a fixed target outside the window: scrolling the page would not move it", async () => {
+    await load(S("body{overflow:hidden}") + F + `<div id="t" style="position:fixed;top:-500px;height:40px">t</div>`);
+    expect((await scroll()).code).toBe("TargetOutOfView");
+  });
+
   it("lets through an app shell that scrolls in #app under html,body{overflow:hidden}", async () => {
     await load(S("html,body{overflow:hidden;height:100%}#app{height:100%;overflow:auto}") + `<div id="app">${F}${T}${F}</div>`);
     expect((await scroll()).ok).toBe(true);
