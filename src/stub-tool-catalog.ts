@@ -1051,6 +1051,12 @@ export const STUB_TOOL_CATALOG: StubToolCatalogEntry[] = [
           "type": "string",
           "maxLength": 100
         },
+        "holdMs": {
+          "description": "action='press' in the foreground only: how long the keys stay down, in ms (default 80, about a person's keypress; a game that reads keys once per frame needs at least one frame). 0 releases at once. A longer hold does not auto-repeat. The background road sends at once and says so in hints.warnings.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
         "steps": {
           "description": "Ordered list of key-press steps. Min 1, max 16. Total duration must not exceed 5000ms (excludes settleMs and focus acquisition). N=1 is allowed but inherits the sequence verification contract (hints.verifyDelivery.status='focus_only'); if you want the stricter keyboard:press contract, call keyboard({action:'press', keys}) directly (issue #278, matrix doc §3.1).",
           "minItems": 1,

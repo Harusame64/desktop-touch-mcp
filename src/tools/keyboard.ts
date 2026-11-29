@@ -1039,6 +1039,25 @@ const forceFocusParam = coercedBoolean().optional().describe(
   "before focusing the target window. Default: follows env DESKTOP_TOUCH_FORCE_FOCUS (default false)."
 );
 
+/**
+ * Public #1066 — how long a foreground press holds its keys down. MEASURED by win2 (internal dev/w1066-sweep): the
+ * press used to go up about 15 ms after it went down (median 14.9, some about 1 ms, the system timer tick), and a game
+ * that samples key state once per frame (Ruffle 0.8.0) saw it only 8 of 20 times at 24 fps. Over 20 runs per cell with
+ * a random phase, the shortest hold seen 20 of 20 times was 20 ms at 60 fps, 35 at 30, 40 at 24 and 80 at 12 (frames
+ * of 16.7 / 33.3 / 41.7 / 83.3 ms). People hold a key 116 ms on average, 80-150 (Dhakal et al., CHI 2018, 136M
+ * keystrokes). A hold made by SendInput does not auto-repeat (1000 ms gave one WM_KEYDOWN, and Notepad typed one 'a'
+ * at 700 ms). So 80 ms is the default: seen every time at 12 fps in the sweep, and a person's shortest keypress.
+ */
+export const PRESS_HOLD_DEFAULT_MS = 80;
+// null and "" mean "not given" (the default), not 0: z.coerce turns them into 0, the old ~15 ms press (/code-review).
+const holdMsParam = z.preprocess(
+  (v) => (v === null || v === "" ? undefined : v),
+  z.coerce.number().int().min(0).max(1000).optional(),
+).describe(
+  "action='press' in the foreground only: how long the keys stay down, in ms (default 80, about a person's keypress; " +
+  "a game that reads keys once per frame needs at least one frame). 0 releases at once. A longer hold does not " +
+  "auto-repeat. The background road sends at once and says so in hints.warnings."
+);
 const trackFocusParam = coercedBooleanWithDefault(true).describe(
   "When true (default), detect if focus was stolen from the target window after the action. " +
   "Reports focusLost in the response. Set false to skip."
@@ -1197,6 +1216,7 @@ export const keyboardPressSchema = {
   forceFocus: forceFocusParam,
   trackFocus: trackFocusParam,
   settleMs: settleMsParam,
+  holdMs: holdMsParam,
   lensId: z.string().optional().describe(
     "Optional perception lens ID. Guards (safe.keyboardTarget) are evaluated before the key press."
   ),
@@ -2955,6 +2975,7 @@ export const keyboardPressHandler = async ({
   forceFocus: forceFocusArg,
   trackFocus,
   settleMs,
+  holdMs: holdMsArg,
   lensId,
 }: {
   keys: string;
@@ -2964,9 +2985,15 @@ export const keyboardPressHandler = async ({
   forceFocus?: boolean;
   trackFocus: boolean;
   settleMs: number;
+  holdMs?: number;
   lensId?: string;
 }): Promise<ToolResult> => {
   const force = forceFocusArg ?? (process.env.DESKTOP_TOUCH_FORCE_FOCUS === "1");
+  const holdMs = holdMsArg ?? PRESS_HOLD_DEFAULT_MS;
+  // The background road posts down and up at once; a hold the caller asked for is said to be dropped there.
+  const holdDroppedWarning = holdMsArg !== undefined && holdMsArg > 0
+    ? [`holdMs ${holdMsArg} was not applied: the key went through the background road (posted messages), which sends down and up at once. Pass method:'foreground' to hold it.`]
+    : [];
   try {
     // assertKeyComboSafe before focus — invalid keys fail immediately.
     assertKeyComboSafe(keys);
@@ -3209,7 +3236,7 @@ export const keyboardPressHandler = async ({
         // ADR-035 Phase C-0 — same reason as the background type branch: this
         // response assembles its own hints and would otherwise drop the
         // advisory the record says was queued (Codex Round 4 P2).
-        const bgPressWarnings: string[] = [];
+        const bgPressWarnings: string[] = [...holdDroppedWarning];
         appendTopologyWarnings(bgPressWarnings);
         return ok({
           ok: true,
@@ -3348,8 +3375,20 @@ export const keyboardPressHandler = async ({
       tool: "keyboard:press", rung: "sendinput", windowHwnd: null, byHandle: explicitHwnd !== undefined,
       receiver: null, noReceiverWhy: "rung_has_no_receiver",
     });
-    await keyboard.pressKey(...keyList);
-    await keyboard.releaseKey(...keyList);
+    // Public #1066: held as a person holds a key, so a game that reads keys once per frame sees it (PRESS_HOLD_DEFAULT_MS).
+    // One lock over down, hold and up, as keyboard(action='sequence') takes: the hold is a window in which another
+    // scroll / terminal / keyboard call could otherwise splice its keys between this down and up (issue #255). Inside it
+    // only the raw primitives (the wrapped ones would wait on the same lock). The wait is at least about holdMs (the
+    // timer tick rounds it up; Node can fire a ms early), and the keys are released whatever happens.
+    await withKeyboardLock(async () => {
+      try {
+        await rawKeyboard.pressKeyDown(...keyList);
+        if (holdMs > 0) await new Promise<void>((r) => setTimeout(r, holdMs));
+      } finally {
+        // Also after a down that failed part way: a modifier that went down is not left down (/code-review).
+        await rawKeyboard.pressKeyUp(...keyList);
+      }
+    });
 
     let focusLost = undefined;
     if (trackFocus) {
@@ -3810,6 +3849,7 @@ export const keyboardSchema = z.discriminatedUnion("action", [
     forceFocus: forceFocusParam,
     trackFocus: trackFocusParam,
     settleMs: settleMsParam,
+    holdMs: holdMsParam,
     lensId: z.string().optional().describe(
       "Optional perception lens ID. Guards (safe.keyboardTarget) are evaluated before the key press."
     ),

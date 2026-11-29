@@ -58,6 +58,9 @@ vi.mock("../../src/engine/uia-bridge.js", () => ({
 
 vi.mock("../../src/engine/nutjs.js", () => ({
   keyboard: { pressKey: vi.fn(), releaseKey: vi.fn() },
+  // Public #1066: the foreground press goes down and up inside one keyboard lock, through the raw primitives.
+  rawKeyboard: { pressKeyDown: vi.fn(async () => {}), pressKeyUp: vi.fn(async () => {}) },
+  withKeyboardLock: (fn: () => Promise<unknown>) => fn(),
 }));
 
 vi.mock("../../src/tools/_focus.js", () => ({
@@ -178,6 +181,8 @@ describe("issue #207: keyboard:press foreground-refusal contract pin", () => {
     // Whatever happens downstream (nutjs key combo emit success/fail),
     // the early-return ForegroundRestricted MUST NOT fire.
     expect(r.code).not.toBe("ForegroundRestricted");
+    // …and the press went out (/code-review on the #1066 hold: a mock without the lock threw here and still passed).
+    expect(r.ok).toBe(true);
     expect(mockRestore).toHaveBeenCalledTimes(1);
     expect(mockRestore).toHaveBeenCalledWith(100n, { force: false });
   });
