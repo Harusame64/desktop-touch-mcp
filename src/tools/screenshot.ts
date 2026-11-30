@@ -1186,6 +1186,7 @@ export const screenshotHandler = async (args: {
         textBlocks: [dimensionText, JSON.stringify({ hints: captureHints })],
         meta: { tag: effectiveTitle },
         identify: windowIdentityFor,
+        ...(cropForCapture && { cropSize: { width: cropForCapture.width, height: cropForCapture.height } }),
         structured: {
           dotByDot,
           origin: structuredOrigin,
@@ -1444,7 +1445,7 @@ export const screenshotBgHandler = async ({
       frameRect: frame ?? null,
       captureSource: result.source,
     };
-    const geometryBg = captureGeometry(structuredBg, windowIdentityFor);
+    const geometryBg = captureGeometry(structuredBg, windowIdentityFor, crop && { width: crop.width, height: crop.height });
     const { blocks, warning, captureId, uri } = buildImageBlocks({
       base64: result.base64,
       mimeType: result.mimeType,

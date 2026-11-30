@@ -68,4 +68,20 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("an unchanged window scores 
       }
     },
   );
+
+  it("codex on 5b2864aa: a scaled region that stops short of the window's edge is cut to its saved size", async () => {
+    // A 300×199 region at (101, 51), dotByDotMaxDimension 150: a 150×100 image, from which 300×200 would be guessed.
+    const W = 1100, H = 800, crop = { left: 101, top: 51, width: 300, height: 199 };
+    const s = 150 / 300;
+    const img = await sharp(windowPixels(W, H), { raw: { width: W, height: H, channels: 3 } })
+      .extract(crop).resize({ width: 150, height: 100, withoutEnlargement: true }).webp({ quality: 100 }).toBuffer();
+    const { captureId } = persistCapture(img, { mimeType: "image/webp", width: 150, height: 100 });
+    vi.mocked(win32.getWindowRectByHwnd).mockReturnValue({ x: 0, y: 0, width: W, height: H });
+    vi.mocked(lb.captureFrame).mockResolvedValue({ rawPixels: windowPixels(W, H), width: W, height: H, channels: 3 } as never);
+    const space = { captureId, width: 150, height: 100, origin: { x: 101, y: 51 }, scale: s, cropSize: { width: 300, height: 199 } };
+    for (const image of [{ x: 30, y: 30 }, { x: 75, y: 50 }, { x: 120, y: 75 }]) {
+      const r = await pixelsAtPoint(space as never, image, { x: 101 + image.x / s, y: 51 + image.y / s }, 1n);
+      expect(r, `at ${image.x},${image.y}`).toEqual({ changed: false, similarity: 1 });
+    }
+  });
 });

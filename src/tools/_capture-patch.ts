@@ -72,8 +72,8 @@ export async function pixelsAtPoint(
     const cropY = Math.round(screen.y - corner.y - image.y / s);
     const cl = Math.max(0, cropX);
     const ct = Math.max(0, cropY);
-    const cw = cropSide(space.width, s, frame.width - cl);
-    const ch = cropSide(space.height, s, frame.height - ct);
+    const cw = Math.min(space.cropSize?.width ?? cropSide(space.width, s, frame.width - cl), frame.width - cl);
+    const ch = Math.min(space.cropSize?.height ?? cropSide(space.height, s, frame.height - ct), frame.height - ct);
     const tw = s === 1 ? cw : Math.round(cw * s);
     const th = s === 1 ? ch : Math.round(ch * s);
     // The patch in the scaled crop: shifted by whatever of the crop fell outside the frame.

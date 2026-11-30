@@ -538,6 +538,18 @@ describe("a screenshot saves its geometry with the capture", () => {
     });
   });
 
+  it("a region capture saves the region's size, not in the reply", () => {
+    const res = buildImageResponse({
+      base64: Buffer.from("png").toString("base64"), mimeType: "image/png", width: 150, height: 100,
+      wantInline: false, textBlocks: ["Screenshot"], identify: windowIdentityFor, cropSize: { width: 300, height: 199 },
+      structured: { dotByDot: true, origin: { x: 211, y: 281 }, scale: 0.5, window: { hwnd: String(HWND), title: TITLE, rect: AT_CAPTURE } },
+    });
+    const block = res.content.find((b) => b.type === "text" && (b as { text: string }).text.startsWith('{"capture"')) as { text: string };
+    const { capture } = JSON.parse(block.text);
+    expect(capture).not.toHaveProperty("cropSize");
+    expect(readCaptureEntry(capture.captureId).geometry?.cropSize).toEqual({ width: 300, height: 199 });
+  });
+
   it("a capture whose reply gives no origin is saved with origin null", () => {
     const res = buildImageResponse({
       base64: Buffer.from("png").toString("base64"), mimeType: "image/png", width: 400, height: 300,
@@ -586,6 +598,13 @@ describe("#1070: the reply says whether the pixels at the point changed since th
     mockPatch.mockResolvedValueOnce({ changed: false, similarity: 0.99 });
     await mouseClickHandler({ ...VERIFY, captureId: id, x: 40, y: 60 });
     expect(mockPatch).toHaveBeenCalledWith(expect.anything(), { x: 40, y: 60 }, { x: 220, y: 340 }, HWND);
+  });
+
+  it("the comparison gets the region size saved with the capture", async () => {
+    const id = capture({ cropSize: { width: 300, height: 199 } });
+    mockPatch.mockResolvedValueOnce({ changed: false, similarity: 1 });
+    await mouseClickHandler({ ...VERIFY, captureId: id, x: 40, y: 60 });
+    expect(mockPatch).toHaveBeenCalledWith(expect.objectContaining({ cropSize: { width: 300, height: 199 } }), expect.anything(), expect.anything(), HWND);
   });
 
   it("not read with verifyDelivery:false", async () => {
