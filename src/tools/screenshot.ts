@@ -6,7 +6,7 @@ import { captureAndDiff, captureAllLayers, hasBuffer } from "../engine/layer-buf
 import type { WindowInfo } from "../engine/layer-buffer.js";
 import { getWindows } from "../engine/nutjs.js";
 import { enumMonitors, getVirtualScreen, getWindowTitleW, getWindowRectByHwnd, enumWindowsInZOrder, getWindowRenderState } from "../engine/win32.js";
-import { getUiElements, extractActionableElements, WINUI3_CLASS_RE, detectUiaBlind } from "../engine/uia-bridge.js";
+import { getUiElements, extractActionableElements, WINUI3_CLASS_RE, detectUiaBlind, contentElementCount } from "../engine/uia-bridge.js";
 import type { UiElementsResult } from "../engine/uia-bridge.js";
 import { recognizeWindow, recognizeWindowByHwnd, ocrWordsToLines, ocrWordsToActionable, runOcr, mergeNearbyWords, undoTextAngle, ocrCaptureOptions, runSomPipeline, snapToDictionary, detectOcrLanguage, ocrLanguageWarning } from "../engine/ocr-bridge.js";
 import type { OcrDictionaryEntry, OcrWord } from "../engine/ocr-bridge.js";
@@ -160,7 +160,7 @@ export const screenshotSchema = {
     .default("auto")
     .describe(
       "OCR fallback behaviour when detail='text'. " +
-      "'auto' (default): fire Windows OCR if UIA returns 0 actionable elements OR hints.uiaSparse=true (UIA returned <5 elements, typical for Chrome). " +
+      "'auto' (default): fire Windows OCR if UIA returns 0 actionable elements OR hints.uiaSparse=true (UIA returned <5 elements besides the window's title bar, typical for Chrome and canvas apps). " +
       "'always': always augment actionable[] with OCR words. " +
       "'never': disable OCR entirely."
     ),
@@ -830,7 +830,8 @@ export const screenshotHandler = async (args: {
 
         // Compute hints from raw UIA output
         const winui3 = WINUI3_CLASS_RE.test(raw?.windowClassName ?? "");
-        const uiaSparse = raw !== null && raw.elementCount < 5;
+        // The system title bar is not counted: a window whose content UIA cannot see still has it (Ruffle, #1086).
+        const uiaSparse = raw !== null && contentElementCount(raw) < 5;
         const cacheStateHints = buildCacheStateHints(targetHwnd, invalidation);
         const hints: {
           winui3: boolean;

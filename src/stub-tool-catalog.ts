@@ -1523,7 +1523,7 @@ export const STUB_TOOL_CATALOG: StubToolCatalogEntry[] = [
         },
         "ocrFallback": {
           "default": "auto",
-          "description": "OCR fallback behaviour when detail='text'. 'auto' (default): fire Windows OCR if UIA returns 0 actionable elements OR hints.uiaSparse=true (UIA returned <5 elements, typical for Chrome). 'always': always augment actionable[] with OCR words. 'never': disable OCR entirely.",
+          "description": "OCR fallback behaviour when detail='text'. 'auto' (default): fire Windows OCR if UIA returns 0 actionable elements OR hints.uiaSparse=true (UIA returned <5 elements besides the window's title bar, typical for Chrome and canvas apps). 'always': always augment actionable[] with OCR words. 'never': disable OCR entirely.",
           "type": "string",
           "enum": [
             "auto",

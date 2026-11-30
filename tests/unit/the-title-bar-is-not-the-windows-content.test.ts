@@ -1,64 +1,112 @@
 /**
  * Ruffle 0.8.0 (a Flash player drawing with wgpu) reads in UIA as exactly its system title bar: TitleBar, the
- * system menu, its menu item and the three caption buttons, six elements. Six is not "fewer than 5", so
+ * system menu bar and its item, and the three caption buttons, six elements. Six is not "fewer than 5", so
  * detectUiaBlind called it not blind and discover never ran OCR on it: every query answered query_no_match while
  * OCR placed all 20 clicks on their own buttons (win2, internal dev/w-ocr-text-click-ruffle b8c4eeb2, 570927ab).
- * The shapes below are win2's dumps of the provider's own read. AutomationIds are not localised; names are.
+ *
+ * The reads below are win2's dumps of the provider's own call, in its order: the walk is breadth-first (all of
+ * depth 1, then depth 2, ...), so a TitleBar's parts do not follow it in the list (/code-review on #1086).
+ * Automation ids are not localised; names are.
  */
 import { describe, it, expect, vi } from "vitest";
 
 vi.mock("../../src/engine/nutjs.js", () => ({ screen: {}, Region: class {} }));
 
-const { detectUiaBlind } = await import("../../src/engine/uia-bridge.js");
+const { detectUiaBlind, contentElementCount, titleBarChrome } = await import("../../src/engine/uia-bridge.js");
 type Read = Parameters<typeof detectUiaBlind>[0];
 type El = Read["elements"][number];
 
-const el = (controlType: string, depth: number, automationId = "", name = "", rect = { x: 0, y: 0, width: 40, height: 30 }): El =>
-  ({ name, controlType, automationId, isEnabled: true, boundingRect: rect, patterns: [], depth }) as El;
+const el = (depth: number, controlType: string, automationId: string, name: string, x: number, y: number, width: number, height: number): El =>
+  ({ name, controlType, automationId, isEnabled: true, boundingRect: { x, y, width, height }, patterns: [], depth }) as El;
 
-/** The standard caption, in walk order, as win2 read it on Ruffle and on classic Notepad. */
-const caption = (): El[] => [
-  el("TitleBar", 1, "TitleBar"),
-  el("MenuBar", 2, "SystemMenuBar"),
-  el("MenuItem", 3, "", "システム"),
-  el("Button", 2, "Minimize-Restore", "最小化"),
-  el("Button", 2, "Maximize-Restore", "最大化"),
-  el("Button", 2, "Close", "閉じる"),
+const read = (elements: El[], windowRect = { x: 182, y: 182, width: 816, height: 663 }): Read =>
+  ({ windowTitle: "w", elementCount: elements.length, truncated: false, windowRect, elements }) as Read;
+
+/** a-ruffle-gui.json (win2): the whole read. */
+const ruffle = (): El[] => [
+  el(1, "TitleBar", "TitleBar", "", 206, 185, 784, 28),
+  el(2, "MenuBar", "SystemMenuBar", "システム", 190, 190, 22, 22),
+  el(2, "Button", "Minimize-Restore", "最小化", 851, 183, 47, 30),
+  el(2, "Button", "Maximize-Restore", "最大化", 898, 183, 46, 30),
+  el(2, "Button", "Close", "閉じる", 944, 183, 47, 30),
+  el(3, "MenuItem", "", "システム", 190, 190, 22, 22),
 ];
 
-const read = (elements: El[], windowRect = { x: 0, y: 0, width: 800, height: 640 }): Read =>
-  ({ windowTitle: "w", elementCount: elements.length, truncated: false, windowRect, elements }) as Read;
+/** a-notepad.json (win2): TitleBar is the third of four at depth 1; its parts come among depth 2 and 3. */
+const notepad = (): El[] => [
+  el(1, "Edit", "15", "テキスト エディター", 208, 201, 624, 337),
+  el(1, "StatusBar", "1025", "ステータス バー", 208, 538, 624, 24),
+  el(1, "TitleBar", "TitleBar", "", 224, 153, 608, 28),
+  el(1, "MenuBar", "MenuBar", "アプリケーション", 208, 181, 624, 19),
+  el(2, "ScrollBar", "NonClientVerticalScrollBar", "垂直", 815, 201, 17, 320),
+  el(2, "ScrollBar", "NonClientHorizontalScrollBar", "水平", 208, 521, 607, 17),
+  el(2, "Thumb", "", "", 815, 521, 17, 17),
+  el(2, "Text", "", "", 208, 540, 194, 22),
+  el(2, "Text", "", "  1 行、1 列", 404, 540, 138, 22),
+  el(2, "Text", "", " 100%", 544, 540, 48, 22),
+  el(2, "Text", "", " Windows (CRLF)", 594, 540, 118, 22),
+  el(2, "Text", "", " UTF-8", 714, 540, 102, 22),
+  el(2, "MenuBar", "SystemMenuBar", "システム", 208, 158, 22, 22),
+  el(2, "Button", "Minimize-Restore", "最小化", 693, 151, 47, 30),
+  el(2, "Button", "Maximize-Restore", "最大化", 740, 151, 46, 30),
+  el(2, "Button", "Close", "閉じる", 786, 151, 47, 30),
+  el(2, "MenuItem", "", "ファイル(F)", 208, 181, 62, 19),
+  el(2, "MenuItem", "", "編集(E)", 270, 181, 52, 19),
+  el(2, "MenuItem", "", "書式(O)", 322, 181, 55, 19),
+  el(2, "MenuItem", "", "表示(V)", 377, 181, 53, 19),
+  el(2, "MenuItem", "", "ヘルプ(H)", 430, 181, 60, 19),
+  el(3, "Button", "UpButton", "1 行上", 815, 201, 17, 17),
+  el(3, "Button", "DownButton", "1 行下", 815, 504, 17, 17),
+  el(3, "Button", "UpButton", "1 列左", 208, 521, 17, 17),
+  el(3, "Button", "DownButton", "1 列右", 798, 521, 17, 17),
+  el(3, "MenuItem", "", "システム", 208, 158, 22, 22),
+];
 
 describe("the system title bar is not counted as the window's content", () => {
   it("Ruffle: the caption and nothing else is blind", () => {
-    expect(detectUiaBlind(read(caption()))).toEqual({ blind: true, reason: "too-few-elements" });
+    expect(contentElementCount(read(ruffle()))).toBe(0);
+    expect(detectUiaBlind(read(ruffle()))).toEqual({ blind: true, reason: "too-few-elements" });
   });
 
-  it("Notepad: the caption plus its own controls stays not blind", () => {
-    const own = [el("Edit", 1, "15"), el("StatusBar", 1), el("MenuBar", 1, "MenuBar"),
-      el("MenuItem", 2, "", "ファイル"), el("MenuItem", 2, "", "編集"), el("ScrollBar", 2)];
-    expect(detectUiaBlind(read([...caption(), ...own]))).toEqual({ blind: false });
+  it("Notepad: exactly the six caption parts are found, wherever they fall in the breadth-first list", () => {
+    const chrome = [...titleBarChrome(notepad())].map((e) => `${e.depth}:${e.controlType}:${e.automationId}:${e.name}`);
+    expect(chrome.sort()).toEqual([
+      "1:TitleBar:TitleBar:", "2:Button:Close:閉じる", "2:Button:Maximize-Restore:最大化",
+      "2:Button:Minimize-Restore:最小化", "2:MenuBar:SystemMenuBar:システム", "3:MenuItem::システム",
+    ].sort());
+    expect(contentElementCount(read(notepad()))).toBe(20);
+    expect(detectUiaBlind(read(notepad()))).toEqual({ blind: false });
   });
 
-  it("an element after the caption, back at its depth, counts again", () => {
-    // Caption, then five controls of the window's own at depth 1: five is enough.
-    const own = [1, 2, 3, 4, 5].map((i) => el("Button", 1, `b${i}`));
-    expect(detectUiaBlind(read([...caption(), ...own]))).toEqual({ blind: false });
-    // Four is not.
-    expect(detectUiaBlind(read([...caption(), ...own.slice(0, 4)]))).toEqual({ blind: true, reason: "too-few-elements" });
+  it("the window's own menu items and a dialog's own Close button below the caption are content", () => {
+    const own = [
+      ...ruffle(),
+      el(1, "Pane", "", "", 190, 213, 800, 600),
+      el(2, "Button", "Close", "Close", 900, 780, 80, 24), // a dialog's Close, below the caption
+      el(2, "MenuItem", "", "File", 190, 213, 40, 20),
+      el(3, "MenuItem", "", "Open", 190, 233, 40, 20), // two levels under, but not on the system menu's rect
+    ];
+    const chrome = titleBarChrome(own);
+    expect(chrome.size).toBe(6);
+    expect([...chrome].some((e) => e.name === "Close")).toBe(false);
   });
 
   it("a self-drawn caption (Chrome, WinUI) has no TitleBar element and is counted as before", () => {
-    const chrome = [el("Pane", 1, "", "", { x: 0, y: 0, width: 800, height: 40 }),
-      el("Button", 5, "view_1", "最小化"), el("Button", 5, "view_2", "最大化"), el("Button", 5, "view_4", "閉じる"),
-      el("Document", 2)];
+    const chrome = [
+      el(1, "Pane", "", "", 0, 0, 800, 40), el(1, "Pane", "", "", 0, 40, 800, 600), el(2, "Document", "", "", 0, 40, 800, 600),
+      el(5, "Button", "view_1", "最小化", 650, 0, 50, 30), el(5, "Button", "view_2", "最大化", 700, 0, 50, 30),
+      el(5, "Button", "view_4", "閉じる", 750, 0, 50, 30),
+    ];
+    expect(titleBarChrome(chrome).size).toBe(0);
     expect(detectUiaBlind(read(chrome))).toEqual({ blind: false });
   });
 
-  it("a canvas Pane under a standard caption: the caption's buttons are not the Pane's actionable neighbours", () => {
-    const canvas = el("Pane", 1, "", "", { x: 0, y: 30, width: 800, height: 610 });
-    // Five of the window's own (the canvas and four buttons) pass the count; the Pane then has only four neighbours.
-    const own = [el("Button", 1, "a"), el("Button", 1, "b"), el("Button", 1, "c"), el("Button", 1, "d")];
-    expect(detectUiaBlind(read([...caption(), canvas, ...own]))).toEqual({ blind: true, reason: "single-giant-pane" });
+  it("a canvas Pane under a standard caption: the caption's parts are not the Pane's actionable neighbours", () => {
+    // Depth 1 first (canvas, four buttons, TitleBar last), then the caption's parts: breadth-first.
+    const r = ruffle();
+    const canvas = el(1, "Pane", "", "", 190, 213, 800, 625);
+    const own = ["a", "b", "c", "d"].map((id, i) => el(1, "Button", id, id, 200 + i * 50, 700, 40, 24));
+    const list = [canvas, ...own, r[0]!, ...r.slice(1)];
+    expect(detectUiaBlind(read(list))).toEqual({ blind: true, reason: "single-giant-pane" });
   });
 });
