@@ -135,4 +135,15 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("pixelsAtPoint", () => {
     const { changed, similarity } = r as { changed: boolean; similarity: number };
     expect(changed).toBe(similarity < CHANGED_BELOW);
   });
+
+  it("a four-channel frame whose fourth byte is 0 is compared on its colour, also when scaled", async () => {
+    const space = await captured(0.5);
+    const rgb = windowPixels(W, H);
+    const rgba = Buffer.alloc(W * H * 4);
+    for (let i = 0; i < W * H; i++) rgb.copy(rgba, i * 4, i * 3, i * 3 + 3);
+    vi.mocked(win32.getWindowRectByHwnd).mockReturnValue({ x: 100, y: 200, width: W, height: H });
+    vi.mocked(lb.captureFrame).mockResolvedValue({ rawPixels: rgba, width: W, height: H, channels: 4 } as never);
+    const r = await pixelsAtPoint(space as never, { x: 75, y: 50 }, { x: 250, y: 300 }, 1n) as { changed: boolean };
+    expect(r.changed).toBe(false);
+  });
 });

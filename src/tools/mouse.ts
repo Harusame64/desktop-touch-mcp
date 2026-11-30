@@ -443,7 +443,7 @@ const CAPTURE_ID_TEXT =
   "(windowMoved) and the new size (windowResized). Needs a capture whose reply gives an origin (dotByDot).";
 const CLICK_AT_POINT_TEXT =
   " Just before a click, the window's pixels around the point are compared with the capture's: capture.atPoint " +
-  "{changed, similarity} says whether they differ (contents scrolled or replaced since), and the click is made " +
+  "{changed, similarity} (or {unread: reason}) says whether they differ (contents scrolled or replaced since), and the click is made " +
   "either way. It compares the window's own pixels, so a window covering the point is not seen. Not read with " +
   "verifyDelivery:false or for a capture of a whole display.";
 const AT_POINT_CHANGED =

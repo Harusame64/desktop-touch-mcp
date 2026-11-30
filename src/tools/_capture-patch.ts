@@ -80,8 +80,11 @@ export async function pixelsAtPoint(
     if (cw < 1 || ch < 1 || wl < 0 || wt < 0 || wl + width > tw || wt + height > th) {
       return { unread: "patch_outside_window" };
     }
-    let pipeline = sharp(frame.rawPixels, { raw: { width: frame.width, height: frame.height, channels: frame.channels } })
-      .extract({ left: cl, top: ct, width: cw, height: ch });
+    // The fourth channel is dropped before scaling, in a pipeline of its own (sharp scales before it removes
+    // alpha): a GDI frame's fourth byte can be 0, and scaling premultiplies by it.
+    const crop = await sharp(frame.rawPixels, { raw: { width: frame.width, height: frame.height, channels: frame.channels } })
+      .extract({ left: cl, top: ct, width: cw, height: ch }).removeAlpha().raw().toBuffer();
+    let pipeline = sharp(crop, { raw: { width: cw, height: ch, channels: 3 } });
     // A grayscale capture is compared with the window in grey, made the way the capture made it.
     if (isGrey(stored)) pipeline = pipeline.grayscale();
     if (s !== 1) {
