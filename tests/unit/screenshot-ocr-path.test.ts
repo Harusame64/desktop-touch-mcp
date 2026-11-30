@@ -19,7 +19,10 @@ import { describe, it, expect } from "vitest";
 // Extract the core shouldOcr decision as a pure function (mirrors screenshot.ts)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Mirror of the decision logic inside screenshotHandler. */
+/**
+ * Mirror of the decision logic inside screenshotHandler, by element count only. The other half of uiaSparse (a read
+ * of nothing but the system title bar, #1086) is `uiaReadIsSparse`, tested in the-title-bar-is-not-the-windows-content.
+ */
 function shouldFireOcr(opts: {
   ocrFallback: "auto" | "always" | "never";
   actionableCount: number;
