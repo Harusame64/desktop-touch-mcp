@@ -31,17 +31,6 @@ export interface OcrWord {
    */
   rowAngle?: number;
   /**
-   * Number of OcrWord tokens in the originating OcrLine (from win-ocr.exe).
-   * Used by calibrateOcrConfidence to derive word-density quality signals.
-   * Absent when the word was synthesised (e.g. test fixtures without line info).
-   */
-  lineWordCount?: number;
-  /**
-   * Character length of OcrLine.Text including inter-word spaces (from win-ocr.exe).
-   * Paired with lineWordCount to compute word density = lineWordCount / lineCharCount.
-   */
-  lineCharCount?: number;
-  /**
    * Set by snapToDictionary when this word's text was corrected to a UIA dictionary label.
    * Holds the original (pre-correction) OCR text for debugging and dedupe.
    * Absent when the word was not corrected.
@@ -208,17 +197,6 @@ function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
         const newTop    = Math.min(cur.bbox.y, next.bbox.y);
         const newBottom = Math.max(cur.bbox.y + cur.bbox.height, next.bbox.y + next.bbox.height);
 
-        // Propagate line stats: take the minimum so that low-quality words
-        // pull down the merged token (worst-case quality signal).
-        const mergedLineWordCount =
-          cur.lineWordCount !== undefined && next.lineWordCount !== undefined
-            ? Math.min(cur.lineWordCount, next.lineWordCount)
-            : cur.lineWordCount ?? next.lineWordCount;
-        const mergedLineCharCount =
-          cur.lineCharCount !== undefined && next.lineCharCount !== undefined
-            ? Math.min(cur.lineCharCount, next.lineCharCount)
-            : cur.lineCharCount ?? next.lineCharCount;
-
         cur = {
           text: cur.text + separator + next.text,
           bbox: {
@@ -227,8 +205,6 @@ function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
             width: newRight - cur.bbox.x,
             height: newBottom - newTop,
           },
-          ...(mergedLineWordCount !== undefined ? { lineWordCount: mergedLineWordCount } : {}),
-          ...(mergedLineCharCount !== undefined ? { lineCharCount: mergedLineCharCount } : {}),
           // Merged as they lie (no one shared angle): a pair that agrees keeps its angle for the next pass.
           ...(cur.rowAngle !== undefined && cur.rowAngle === next.rowAngle ? { rowAngle: cur.rowAngle } : {}),
         };
@@ -662,7 +638,7 @@ export function snapToDictionary(
 
     if (bestEntry === null) return word;
 
-    // Apply correction: keep all existing fields (bbox, lineWordCount, lineCharCount, etc.)
+    // Apply correction: keep all existing fields (bbox, rowAngle, etc.)
     return { ...word, text: bestEntry.label, _correctedFrom: word.text };
   });
 }
@@ -693,20 +669,17 @@ export function hasGlyphConfusion(t: string): boolean {
 
 /**
  * Calibrated OCR confidence score replacing the flat 0.7 placeholder.
- * Consumes lineWordCount/lineCharCount from win-ocr.exe (commit 2-1).
+ *
+ * There is no penalty for a line's word density (win-ocr.exe's lineWordCount / lineCharCount, which it still sends).
+ * One was written for over-split garbled ASCII lines but never ran: every road dropped the counts when it scaled the
+ * words (internal #442). Measured once the counts reached it (win2): Windows OCR gives Japanese one word per character
+ * with a space between each, and spaced page numbers ("1 2 3 4 5 6") read as a dense line, so it lowered correct
+ * reads and put the dotByDot suggestion on correct digits, while most garbled reads it was meant for kept their score.
  */
 export function calibrateOcrConfidence(word: OcrWord): number {
   const t = word.text;
   if (/�/.test(t)) return 0.2;
-  let base = 0.7;
-  const { lineWordCount, lineCharCount } = word;
-  if (lineWordCount !== undefined && lineCharCount !== undefined && lineCharCount >= 8) {
-    const density = lineWordCount / lineCharCount;
-    if (/[A-Za-z0-9]/.test(t) && density > 0.4) {
-      base = Math.max(0.4, 0.7 - (density - 0.4) * 0.5);
-    }
-  }
-  let score = base;
+  let score = 0.7;
   if (t.length === 1) score *= 0.85;
   if (/^[A-Za-z0-9]{2,3}$/.test(t)) score *= 0.90;
   if (/[ -¿ -⁯]/.test(t)) score *= 0.65;
