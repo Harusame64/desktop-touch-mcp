@@ -788,7 +788,11 @@ export interface SomPipelineResult {
    * The word spans before the element pass joins neighbours (stage 1, gap 12 px), screen-absolute. Absent on the early
    * returns that read nothing.
    */
-  spans?: Array<{ text: string; clickAt: { x: number; y: number }; region: { x: number; y: number; width: number; height: number } }>;
+  spans?: Array<{
+    text: string; clickAt: { x: number; y: number }; region: { x: number; y: number; width: number; height: number };
+    /** The OCR rows' direction where the read was tilted (`OcrWord.rowAngle`): rows are grouped along it. */
+    rowAngle?: number;
+  }>;
   /** Upscale factor used during OCR preprocessing (for debugging). */
   preprocessScale: number;
   /** Full title of the resolved window. When hwnd is passed, reflects the window's current title rather than the windowTitle argument. */
@@ -1148,6 +1152,7 @@ export async function runSomPipeline(
     text: w.text.trim(),
     clickAt: { x: Math.round(w.bbox.x + w.bbox.width / 2), y: Math.round(w.bbox.y + w.bbox.height / 2) },
     region: { ...w.bbox },
+    ...(w.rowAngle !== undefined && { rowAngle: w.rowAngle }),
   }));
   return { somImage, elements, spans, preprocessScale: effectiveScale, resolvedWindowTitle, resolvedHwnd: resolvedHwndOf(targetHwnd) };
 }

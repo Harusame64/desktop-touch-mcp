@@ -234,6 +234,18 @@ describe("labelsOf: the element pass joins neighbours, so the spans are matched 
     expect(matchText(labelsOf(som), "New Game").kind).toBe("one");
   });
 
+  it("tilted text: the words of one label are grouped along the OCR's row, not by screen y (codex on #1088)", () => {
+    // 15°: "Save" and "As" 20 px apart in the OCR's frame, centres ~13 px apart on screen.
+    const t = (15 * Math.PI) / 180;
+    const at = (text: string, u: number, width: number) => {
+      const cx = 100 + u * Math.cos(t), cy = 300 + u * Math.sin(t);
+      return { text, clickAt: { x: Math.round(cx), y: Math.round(cy) }, region: { x: Math.round(cx - width / 2), y: Math.round(cy - 10), width, height: 20 }, rowAngle: 15 };
+    };
+    const spans = [at("Save", 0, 40), at("As", 50, 20)];
+    const som = { elements: [{ id: 1, text: "Save As", clickAt: { x: 125, y: 307 }, region: { x: 70, y: 280, width: 100, height: 50 }, confidence: 0.9 }], spans };
+    expect(labelsOf(som).map((l) => l.text)).toEqual(["Save As"]);
+  });
+
   it("reads a row left to right though its boxes differ by a pixel or two (/code-review on #1088)", () => {
     const som = {
       elements: [label("Cancel", 400, 399), label("OK", 300, 400), label("Next", 300, 460)],

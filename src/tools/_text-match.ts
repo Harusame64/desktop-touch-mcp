@@ -110,26 +110,40 @@ export function labelsOf(som: Pick<SomPipelineResult, "elements" | "spans">): So
   return inReadingOrder(out);
 }
 
-/** The spans of one element, grouped into labels: same row and closer than SEPARATE_CONTROL_GAP line heights. */
+/**
+ * The spans of one element, grouped into labels: same row and closer than SEPARATE_CONTROL_GAP line heights. Rows and
+ * gaps are measured along the OCR's own rows: on tilted text the spans' centres step down along a row, and grouped by
+ * screen y one "Save As" became "Save" and "As" (codex on #1088; the pipeline groups the same way, #1079).
+ */
 function groupsOf(own: Span[]): Array<Pick<SomElement, "text" | "clickAt" | "region">> {
-  const rows: Span[][] = [];
-  for (const sp of [...own].sort((a, b) => a.clickAt.y - b.clickAt.y)) {
+  const angle = own.find((sp) => sp.rowAngle !== undefined)?.rowAngle ?? 0;
+  const t = (-angle * Math.PI) / 180, cos = Math.cos(t), sin = Math.sin(t);
+  // u along the row, v across it (the centre turned back into the OCR's frame).
+  const level = own.map((sp) => ({
+    sp,
+    u: sp.clickAt.x * cos - sp.clickAt.y * sin,
+    v: sp.clickAt.x * sin + sp.clickAt.y * cos,
+  }));
+  type Level = (typeof level)[number];
+  const rows: Level[][] = [];
+  for (const l of [...level].sort((a, b) => a.v - b.v)) {
     const row = rows[rows.length - 1];
     const ref = row?.[0];
-    if (row && ref && Math.abs(sp.clickAt.y - ref.clickAt.y) < ((sp.region.height + ref.region.height) / 2) * 0.6) row.push(sp);
-    else rows.push([sp]);
+    if (row && ref && Math.abs(l.v - ref.v) < ((l.sp.region.height + ref.sp.region.height) / 2) * 0.6) row.push(l);
+    else rows.push([l]);
   }
   const groups: Span[][] = [];
   for (const row of rows) {
-    row.sort((a, b) => a.region.x - b.region.x);
-    let cur: Span[] = [];
-    for (const sp of row) {
+    row.sort((a, b) => a.u - b.u);
+    let cur: Level[] = [];
+    for (const l of row) {
       const prev = cur[cur.length - 1];
-      const h = prev ? (prev.region.height + sp.region.height) / 2 : 0;
-      if (prev && sp.region.x - (prev.region.x + prev.region.width) < h * SEPARATE_CONTROL_GAP) cur.push(sp);
-      else { if (cur.length > 0) groups.push(cur); cur = [sp]; }
+      const h = prev ? (prev.sp.region.height + l.sp.region.height) / 2 : 0;
+      const gap = prev ? (l.u - l.sp.region.width / 2) - (prev.u + prev.sp.region.width / 2) : 0;
+      if (prev && gap < h * SEPARATE_CONTROL_GAP) cur.push(l);
+      else { if (cur.length > 0) groups.push(cur.map((c) => c.sp)); cur = [l]; }
     }
-    if (cur.length > 0) groups.push(cur);
+    if (cur.length > 0) groups.push(cur.map((c) => c.sp));
   }
   return groups.map((g) => {
     const x = Math.min(...g.map((s) => s.region.x)), y = Math.min(...g.map((s) => s.region.y));
