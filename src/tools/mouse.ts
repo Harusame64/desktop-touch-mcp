@@ -444,7 +444,8 @@ const CAPTURE_ID_TEXT =
 const CLICK_AT_POINT_TEXT =
   " Just before a click, the window's pixels around the point are compared with the capture's: capture.atPoint " +
   "{changed, similarity} says whether they differ (contents scrolled or replaced since), and the click is made " +
-  "either way. Not read with verifyDelivery:false or for a capture of a whole display.";
+  "either way. It compares the window's own pixels, so a window covering the point is not seen. Not read with " +
+  "verifyDelivery:false or for a capture of a whole display.";
 const AT_POINT_CHANGED =
   "The window's pixels at the point differ from the capture's (capture.atPoint): what was clicked may not be what the " +
   "capture showed there. Take a new screenshot before the next click.";

@@ -16,6 +16,7 @@ import sharp from "sharp";
 import { readCaptureBytes } from "../engine/screenshot-cache.js";
 import { captureFrame } from "../engine/layer-buffer.js";
 import { getWindowRectByHwnd } from "../engine/win32.js";
+import { capturedFrameRect } from "../engine/image.js";
 import { nativeEngine } from "../engine/native-engine.js";
 import type { CaptureSpace } from "./_capture-space.js";
 
@@ -50,30 +51,64 @@ export async function pixelsAtPoint(
     const height = Math.min(space.height, Math.round(image.y) + HALF) - top;
     if (width < MIN_SIDE || height < MIN_SIDE) return { unread: "patch_too_small" };
     const { data } = readCaptureBytes(space.captureId);
-    const stored = await sharp(data).extract({ left, top, width, height }).removeAlpha().raw().toBuffer();
+    // RGB, whatever was stored: a grayscale PNG decodes to one channel.
+    const st = await sharp(data).extract({ left, top, width, height }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const stored = st.info.channels === 1 ? toRgb(st.data) : st.data;
 
-    // The same patch of the window now, in window pixels: the point's offset scaled back from image pixels.
+    // The same patch of the window now. The capture cropped the window (all of it, or a region) and then scaled
+    // the crop; the live frame is cut and scaled the same way, so both are resampled on the same grid. A WGC frame
+    // starts at the visible frame, not at the window rectangle's corner (internal #243).
     const live = getWindowRectByHwnd(hwnd);
     if (!live) return { unread: "window_rect_unread" };
     const frame = await captureFrame(hwnd, live);
     if (!frame) return { unread: "window_capture_failed" };
-    // The window is scaled whole, as the capture was, and the patch cut from it: scaling the cut patch instead
-    // resamples it differently from the stored one (0.66 against 0.997 on the same pixels at scale 0.5).
+    const corner = capturedFrameRect(hwnd, frame.source ?? "printwindow", live, frame);
+    if (!corner) return { unread: "window_rect_unread" };
     const s = space.scale;
-    const fw = Math.max(1, Math.round(frame.width * s));
-    const fh = Math.max(1, Math.round(frame.height * s));
-    const wl = Math.round((screen.x - live.x) * s - (image.x - left));
-    const wt = Math.round((screen.y - live.y) * s - (image.y - top));
-    if (wl < 0 || wt < 0 || wl + width > fw || wt + height > fh) {
+    // Where the image's (0, 0) is in the frame now, in frame pixels, and the crop's size before scaling.
+    const cropX = Math.round(screen.x - corner.x - image.x / s);
+    const cropY = Math.round(screen.y - corner.y - image.y / s);
+    const cl = Math.max(0, cropX);
+    const ct = Math.max(0, cropY);
+    const cw = Math.min(Math.round(space.width / s), frame.width - cl);
+    const ch = Math.min(Math.round(space.height / s), frame.height - ct);
+    const tw = s === 1 ? cw : Math.round(cw * s);
+    const th = s === 1 ? ch : Math.round(ch * s);
+    // The patch in the scaled crop: shifted by whatever of the crop fell outside the frame.
+    const wl = Math.round(left - (cl - cropX) * s);
+    const wt = Math.round(top - (ct - cropY) * s);
+    if (cw < 1 || ch < 1 || wl < 0 || wt < 0 || wl + width > tw || wt + height > th) {
       return { unread: "patch_outside_window" };
     }
-    let pipeline = sharp(frame.rawPixels, { raw: { width: frame.width, height: frame.height, channels: frame.channels } });
-    if (s !== 1) pipeline = sharp(await pipeline.resize(fw, fh, { fit: "fill" }).raw().toBuffer(), { raw: { width: fw, height: fh, channels: frame.channels } });
-    const now = await pipeline.extract({ left: wl, top: wt, width, height }).removeAlpha().raw().toBuffer();
+    let pipeline = sharp(frame.rawPixels, { raw: { width: frame.width, height: frame.height, channels: frame.channels } })
+      .extract({ left: cl, top: ct, width: cw, height: ch });
+    // A grayscale capture is compared with the window in grey, made the way the capture made it.
+    if (isGrey(stored)) pipeline = pipeline.grayscale();
+    if (s !== 1) {
+      const scaled = await pipeline.resize(tw, th, { fit: "fill" }).raw().toBuffer({ resolveWithObject: true });
+      pipeline = sharp(scaled.data, { raw: { width: tw, height: th, channels: scaled.info.channels as 1 | 2 | 3 | 4 } });
+    }
+    const cut = await pipeline.extract({ left: wl, top: wt, width, height }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const now = cut.info.channels === 1 ? toRgb(cut.data) : cut.data;
 
     const { meanSsim } = nativeEngine.computeSsimResidual(stored, now, width, height, 3, null);
-    return { changed: meanSsim < CHANGED_BELOW, similarity: Math.round(meanSsim * 100) / 100 };
+    // `changed` is decided on the value the reply shows, so the two never disagree.
+    const similarity = Math.round(meanSsim * 100) / 100;
+    return { changed: similarity < CHANGED_BELOW, similarity };
   } catch {
     return { unread: "error" };
   }
+}
+
+/** Every pixel of an RGB patch has R = G = B: a grayscale capture. */
+function isGrey(rgb: Buffer): boolean {
+  for (let i = 0; i + 2 < rgb.length; i += 3) if (rgb[i] !== rgb[i + 1] || rgb[i] !== rgb[i + 2]) return false;
+  return true;
+}
+
+/** One grey channel spread to three. */
+function toRgb(grey: Buffer): Buffer {
+  const out = Buffer.alloc(grey.length * 3);
+  for (let i = 0; i < grey.length; i++) out[i * 3] = out[i * 3 + 1] = out[i * 3 + 2] = grey[i]!;
+  return out;
 }

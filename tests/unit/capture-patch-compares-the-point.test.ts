@@ -12,6 +12,7 @@ vi.mock("../../src/engine/layer-buffer.js", () => ({ captureFrame: vi.fn() }));
 vi.mock(import("../../src/engine/win32.js"), async (importOriginal) => ({
   ...(await importOriginal()),
   getWindowRectByHwnd: vi.fn(),
+  getVisibleFrameRectByHwnd: vi.fn(),
 }));
 
 import { pixelsAtPoint, CHANGED_BELOW } from "../../src/tools/_capture-patch.js";
@@ -45,13 +46,11 @@ afterAll(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-/** A capture of the window at (100,200), its image `scale` times the window's size, stored as WebP. */
-async function captured(scale: number, webpQuality?: number) {
+/** A capture of the window at (100,200), its image `scale` times the window's size, stored as PNG. */
+async function captured(scale: number) {
   const iw = Math.round(W * scale), ih = Math.round(H * scale);
-  const resized = sharp(windowPixels(W, H), { raw: { width: W, height: H, channels: 3 } }).resize(iw, ih);
-  // PNG for the cells about the mapping; WebP at the server's default quality for the one about its artefacts.
-  const img = webpQuality ? await resized.webp({ quality: webpQuality }).toBuffer() : await resized.png().toBuffer();
-  const { captureId } = persistCapture(img, { mimeType: webpQuality ? "image/webp" : "image/png", width: iw, height: ih });
+  const img = await sharp(windowPixels(W, H), { raw: { width: W, height: H, channels: 3 } }).resize(iw, ih).png().toBuffer();
+  const { captureId } = persistCapture(img, { mimeType: "image/png", width: iw, height: ih });
   return { captureId, width: iw, height: ih, origin: { x: 100, y: 200 }, scale };
 }
 
@@ -91,5 +90,49 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("pixelsAtPoint", () => {
     live();
     const r = await pixelsAtPoint(space, { x: 150, y: 100 }, { x: 105, y: 300 }, 1n);
     expect(r).toMatchObject({ unread: "patch_outside_window" });
+  });
+
+  it("a grayscale capture is compared with the window in grey", async () => {
+    const img = await sharp(windowPixels(W, H), { raw: { width: W, height: H, channels: 3 } }).grayscale().png().toBuffer();
+    const { captureId } = persistCapture(img, { mimeType: "image/png", width: W, height: H });
+    live();
+    const r = await pixelsAtPoint({ captureId, width: W, height: H, origin: { x: 100, y: 200 }, scale: 1 } as never,
+      { x: 150, y: 100 }, { x: 250, y: 300 }, 1n) as { changed: boolean; similarity: number };
+    expect(r).toEqual({ changed: false, similarity: 1 });
+  });
+
+  it("a region capture at scale 0.5 is cut and scaled on the capture's own grid", async () => {
+    // The capture: the window's (101, 51, 200, 150) cropped, then halved.
+    const crop = { left: 101, top: 51, width: 200, height: 150 };
+    const img = await sharp(windowPixels(W, H), { raw: { width: W, height: H, channels: 3 } })
+      .extract(crop).resize(100, 75).png().toBuffer();
+    const { captureId } = persistCapture(img, { mimeType: "image/png", width: 100, height: 75 });
+    live();
+    // Image (50, 40) is window (101 + 100, 51 + 80), screen (100 + 201, 200 + 131).
+    const r = await pixelsAtPoint({ captureId, width: 100, height: 75, origin: { x: 201, y: 251 }, scale: 0.5 } as never,
+      { x: 50, y: 40 }, { x: 301, y: 331 }, 1n) as { changed: boolean; similarity: number };
+    expect(r).toEqual({ changed: false, similarity: 1 });
+  });
+
+  it("a WGC frame is placed from the visible frame's corner, not the window rectangle's", async () => {
+    // The visible frame is the rectangle less a 7 px border on the left, right and bottom.
+    const FW = W - 14, FH = H - 7;
+    const img = await sharp(windowPixels(FW, FH), { raw: { width: FW, height: FH, channels: 3 } }).png().toBuffer();
+    const { captureId } = persistCapture(img, { mimeType: "image/png", width: FW, height: FH });
+    vi.mocked(win32.getWindowRectByHwnd).mockReturnValue({ x: 100, y: 200, width: W, height: H });
+    vi.mocked(win32.getVisibleFrameRectByHwnd).mockReturnValue({ x: 107, y: 200, width: FW, height: FH });
+    vi.mocked(lb.captureFrame).mockResolvedValue({ rawPixels: windowPixels(FW, FH), width: FW, height: FH, channels: 3, source: "wgc" } as never);
+    const r = await pixelsAtPoint({ captureId, width: FW, height: FH, origin: { x: 107, y: 200 }, scale: 1 } as never,
+      { x: 150, y: 100 }, { x: 257, y: 300 }, 1n) as { changed: boolean; similarity: number };
+    expect(r).toEqual({ changed: false, similarity: 1 });
+  });
+
+  it("changed is decided on the similarity the reply shows", async () => {
+    const space = await captured(1);
+    live(1);
+    const r = await pixelsAtPoint(space as never, { x: 150, y: 100 }, { x: 250, y: 300 }, 1n);
+    expect(r).toHaveProperty("changed");
+    const { changed, similarity } = r as { changed: boolean; similarity: number };
+    expect(changed).toBe(similarity < CHANGED_BELOW);
   });
 });
