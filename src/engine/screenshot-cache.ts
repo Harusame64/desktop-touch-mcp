@@ -59,9 +59,9 @@ export interface CaptureGeometry {
     processStartTimeMs?: number;
   };
   /**
-   * The size of the region the capture cut from its window before scaling it, in window pixels; absent when it took
-   * the whole window. A click compares the window now on the capture's own grid (#1078): the image's size alone
-   * cannot give it back once scaled (several sides round to one).
+   * The size of what the capture scaled, in window pixels: its frame, or the region cut from it. A click compares
+   * the window now on the capture's own grid (#1078): the image's size alone cannot give it back once scaled
+   * (several sides round to one, and the window may have been resized since). Absent on older captures.
    */
   cropSize?: { width: number; height: number };
 }

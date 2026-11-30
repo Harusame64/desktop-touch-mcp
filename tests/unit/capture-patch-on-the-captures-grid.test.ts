@@ -84,4 +84,19 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("an unchanged window scores 
       expect(r, `at ${image.x},${image.y}`).toEqual({ changed: false, similarity: 1 });
     }
   });
+
+  it("codex on 58da9958: a whole-window capture compares on its saved size after the window grew", async () => {
+    // A 300×199 window at scale 0.5 is a 150×100 image; the window is 400×300 now, its top-left content the same.
+    const img = await sharp(windowPixels(300, 199), { raw: { width: 300, height: 199, channels: 3 } })
+      .resize({ width: 150, height: 100, withoutEnlargement: true }).webp({ quality: 100 }).toBuffer();
+    const { captureId } = persistCapture(img, { mimeType: "image/webp", width: 150, height: 100 });
+    // The same pattern drawn into the bigger window: windowPixels depends on x and y only.
+    vi.mocked(win32.getWindowRectByHwnd).mockReturnValue({ x: 0, y: 0, width: 400, height: 300 });
+    vi.mocked(lb.captureFrame).mockResolvedValue({ rawPixels: windowPixels(400, 300), width: 400, height: 300, channels: 3 } as never);
+    const space = { captureId, width: 150, height: 100, origin: { x: 0, y: 0 }, scale: 0.5, cropSize: { width: 300, height: 199 } };
+    for (const image of [{ x: 30, y: 30 }, { x: 75, y: 50 }, { x: 120, y: 75 }]) {
+      const r = await pixelsAtPoint(space as never, image, { dx: 0, dy: 0 }, 1n);
+      expect(r, `at ${image.x},${image.y}`).toEqual({ changed: false, similarity: 1 });
+    }
+  });
 });

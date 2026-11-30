@@ -140,7 +140,7 @@ export function buildImageResponse(opts: {
   structured?: Record<string, unknown>;
   /** Public #1070 — the window's pid / process start time, saved with the geometry (native; injected to keep this module native-free). */
   identify?: WindowIdentify;
-  /** The region cut from the window before scaling, saved with the geometry (not in the reply). */
+  /** What the capture scaled (its frame or the region cut from it), saved with the geometry (not in the reply). */
   cropSize?: { width: number; height: number };
 }): ToolResult {
   const { textBlocks, structured, identify, cropSize, ...blockOpts } = opts;

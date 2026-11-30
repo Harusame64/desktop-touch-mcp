@@ -57,6 +57,11 @@ export interface CaptureResult {
    * Coordinate formula: screen_x = origin_x + image_x / scale
    */
   scale?: number;
+  /**
+   * The size of what was scaled: the frame, or the crop cut from it, before any resize. Saved with a capture so a
+   * click can compare the window on the capture's own grid (#1078): the image's size cannot give it back.
+   */
+  sourceSize?: { width: number; height: number };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -106,6 +111,7 @@ async function encodeToBase64(
     width: meta.width ?? srcWidth,
     height: meta.height ?? srcHeight,
     mimeType: "image/png",
+    sourceSize: { width: srcWidth, height: srcHeight },
   };
 }
 
@@ -156,6 +162,7 @@ async function encodeToWebP(
     height: outputHeight,
     mimeType: "image/webp",
     scale,
+    sourceSize: { width: srcWidth, height: srcHeight },
   };
 }
 
