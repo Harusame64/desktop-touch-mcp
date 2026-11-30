@@ -27,7 +27,8 @@ import { coercedBoolean, coercedBooleanWithDefault } from "./_coerce.js";
 import { ok } from "./_types.js";
 import type { ToolResult } from "./_types.js";
 import { failWith, failCode, failArgs } from "./_errors.js";
-import { findTextOnWindow, type TextTarget, type TextCandidate } from "./_click-text.js";
+import { findTextOnWindow, hasMatchableText, type TextTarget, type TextCandidate } from "./_click-text.js";
+import { findOcrWindowsByTitle } from "../engine/ocr-bridge.js";
 import { parseWindowHandle } from "../engine/aim.js";
 import { pixelsAtPoint } from "./_capture-patch.js";
 import { loadCaptureSpace, imagePointToScreen, captureWindowNow, type CaptureSpace, type CaptureWindowNow } from "./_capture-space.js";
@@ -454,9 +455,9 @@ const AT_POINT_CHANGED =
 export const CLICK_TEXT_TEXT =
   "Click the label with this text, read now on the window (windowTitle or hwnd is required) by OCR: for windows UI " +
   "Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole " +
-  "label must match, ignoring width, case, spaces, dashes and the OCR's o/0 and l/1/I: 'Start' does not match 'Press " +
-  "Start to begin'. Nothing near is guessed: when no label matches, nothing is clicked and the reply lists what was " +
-  "read (context.read: text and clickAt); call again with one of those texts. When several match, nothing is clicked " +
+  "label must match, ignoring width, case, spaces and dashes: 'Start' does not match 'Press Start to begin'. Nothing " +
+  "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: text " +
+  "and clickAt; context.near: labels equal but for the OCR's o/0, l/1/i); call again with one of those texts. When several match, nothing is clicked " +
   "and context.matches lists them; pass nth. Not with x/y, captureId, origin or fixId.";
 
 const captureIdParam = z.string().min(1).optional().describe(CAPTURE_ID_TEXT + CLICK_AT_POINT_TEXT + " Not with origin or scale.");
@@ -682,26 +683,38 @@ function captureCorrection(
   };
 }
 
+/** How many labels a refusal lists: a page of text reads hundreds, and the reply goes into the caller's context. */
+const TEXT_LIST_CAP = 50;
+
 /** mouse_click({text}) found no one label to click: say what was read, so the caller can choose. */
 function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: string, win: { hwnd: bigint; title: string }): ToolResult {
   const where = `window "${win.title}" (hwnd ${win.hwnd})`;
   const brief = (c: TextCandidate) => ({ text: c.text, clickAt: c.clickAt });
+  const listed = (cs: TextCandidate[]) => ({
+    list: cs.slice(0, TEXT_LIST_CAP).map(brief),
+    ...(cs.length > TEXT_LIST_CAP && { cut: `${cs.length - TEXT_LIST_CAP} more not listed` }),
+  });
   if (found.kind === "none") {
+    const read = listed(found.read);
     return failWith(
-      new Error(`TextNotFound: no label on ${where} reads ${JSON.stringify(text)} as a whole (${found.read.length} label(s) read). Nothing was clicked.`),
+      new Error(`TextNotFound: no label on ${where} reads ${JSON.stringify(text)} as a whole (${found.read.length} label(s) read${found.near.length > 0 ? `; ${found.near.length} near, in context.near` : ""}). Nothing was clicked.`),
       "mouse_click",
-      { text, hwnd: String(win.hwnd), read: found.read.map(brief) },
+      {
+        text, hwnd: String(win.hwnd), read: read.list, ...(read.cut && { readCut: read.cut }),
+        ...(found.near.length > 0 && { near: found.near.slice(0, TEXT_LIST_CAP).map(brief) }),
+      },
     );
   }
   if (found.kind === "nth_out_of_range") {
     return failCode("InvalidArgs",
       `mouse_click: Nothing was clicked: nth ${found.nth} of ${found.matches.length} label(s) reading ${JSON.stringify(text)} on ${where}.`,
-      { context: { text, nth: found.nth, matches: found.matches.map(brief) } });
+      { context: { text, nth: found.nth, matches: found.matches.slice(0, TEXT_LIST_CAP).map(brief) } });
   }
+  const matches = listed(found.matches);
   return failWith(
     new Error(`TextNotUnique: ${found.matches.length} labels on ${where} read ${JSON.stringify(text)}. Nothing was clicked.`),
     "mouse_click",
-    { text, hwnd: String(win.hwnd), matches: found.matches.map(brief) },
+    { text, hwnd: String(win.hwnd), matches: matches.list, ...(matches.cut && { matchesCut: matches.cut }) },
   );
 }
 
@@ -735,9 +748,17 @@ export const mouseClickHandler = async ({
     if (windowTitle === undefined && hwnd === undefined) {
       return failArgs("text is read on a window: pass windowTitle or hwnd with it.", "mouse_click");
     }
+    if (!hasMatchableText(text)) {
+      return failArgs(`text ${JSON.stringify(text)} has no letter or digit to match.`, "mouse_click");
+    }
+    // The label is read from the window's own pixels, which PrintWindow sees even when another window covers them; the
+    // click lands on whatever is in front. Homing brings the window forward first (/code-review on #1087).
+    if (!homing) {
+      return failArgs("text needs homing: the label is read on the window, and the window has to be in front to take the click.", "mouse_click");
+    }
   } else if (nth !== undefined) {
     return failArgs("nth picks among labels found by text: pass text with it.", "mouse_click");
-  } else if (xIn === undefined || yIn === undefined) {
+  } else if (fixId === undefined && (xIn === undefined || yIn === undefined)) {
     return failArgs("x and y are required (or text, to click a label read on the window).", "mouse_click");
   }
   if (fixId) {
@@ -786,12 +807,27 @@ export const mouseClickHandler = async ({
 
     // Public #1068 / #1070: the label with this text, read now on that window.
     let byText: { text: string; read: string; nth: number; of: number } | undefined;
+    let textPinned: bigint | undefined;
+    const textWarnings: string[] = [];
     if (text !== undefined) {
-      if (!resolvedWin) return failWith(`WindowNotFound: no window for ${hwnd !== undefined ? `hwnd ${hwnd}` : JSON.stringify(windowTitle)}`, "mouse_click");
-      const found = await findTextOnWindow(resolvedWin.hwnd, resolvedWin.title, text, nth);
-      if (found.kind !== "one") return textNotClicked(found, text, resolvedWin);
+      // A plain title resolves to null here (the caller handles it): find the window the way the OCR does.
+      const win = resolvedWin ?? findOcrWindowsByTitle(windowTitle ?? "")[0];
+      if (!win) return failWith(`WindowNotFound: no window for ${hwnd !== undefined ? `hwnd ${hwnd}` : JSON.stringify(windowTitle)}`, "mouse_click");
+      // Forward (and restored) before it is read: a minimized window reads blank, and a restore can move it.
+      const early = await applyHoming(0, 0, win.title, undefined, undefined, force, win.hwnd, { focusOnly: true });
+      if (early.offDesktop) return offDesktopFailure("mouse_click", early.offDesktop, { lensId });
+      await settleRestored(win.hwnd);
+      if (getWindowRenderState(win.hwnd)?.minimized === true) {
+        return failWith(`WindowMinimized: "${win.title}" stayed minimized, so its labels could not be read. Nothing was clicked.`, "mouse_click");
+      }
+      const found = await findTextOnWindow(win.hwnd, win.title, text, nth);
+      if (found.kind !== "one") return textNotClicked(found, text, win);
       x = found.target.clickAt.x; y = found.target.clickAt.y;
       byText = { text, read: found.target.text, nth: found.nth, of: found.of };
+      textPinned = win.hwnd;
+      if (elementName !== undefined || elementId !== undefined) {
+        textWarnings.push("elementName / elementId were not used: with text the point is the label read now, without a UI Automation re-query.");
+      }
     }
 
     // Step 1: Image-local → screen conversion.
@@ -821,7 +857,7 @@ export const mouseClickHandler = async ({
     if (homing) {
       const result = await applyHoming(
         screenX, screenY, effectiveTitle, elementName, elementId, force,
-        fromCapture?.pinned ?? (hwnd !== undefined || byText ? resolvedWin?.hwnd : undefined),
+        fromCapture?.pinned ?? textPinned ?? (hwnd !== undefined ? resolvedWin?.hwnd : undefined),
         // A point read now (a capture's, placed now; a label read now) is not moved by the window cache's delta.
         fromCapture || byText ? { focusOnly: true } : undefined,
       );
@@ -978,7 +1014,7 @@ export const mouseClickHandler = async ({
 
     // Detect focus loss after the click
     let focusLost = undefined;
-    const warnings: string[] = [...(resolvedWin?.warnings ?? []), ...(fromCapture?.warnings ?? [])];
+    const warnings: string[] = [...(resolvedWin?.warnings ?? []), ...(fromCapture?.warnings ?? []), ...textWarnings];
     if (atPoint && "changed" in atPoint && atPoint.changed) warnings.push(AT_POINT_CHANGED);
 
     // Issue #202: ForceFocusRefused early-return moved up to the homing block

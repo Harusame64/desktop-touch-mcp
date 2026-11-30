@@ -3,10 +3,10 @@
  * canvas apps): "click Start" in one call, wherever the window opened, or a reply that says what was read instead.
  *
  * The window is read now with the same OCR pipeline discover's OCR lane uses (`runSomPipeline`). A label is matched
- * only as a whole, after folding what Windows OCR varies on (width, case, spaces, dashes, the ja engine's o/0 and
- * l/1/I): "Start" does not match "Press Start to begin", which pressed nothing on win2's Ruffle run. Nothing near
- * is guessed: a label that reads "STRRT" is not "START" here; the reply lists what was read, and the caller can
- * ask for that text (the user's decision on #440: a fuzzy match is never clicked).
+ * only as a whole, after folding what cannot change the word (width, case, spaces, dashes): "Start" does not match
+ * "Press Start to begin", which pressed nothing on win2's Ruffle run. Nothing near is guessed: a label that reads
+ * "STRRT", or one equal only through the OCR's o/0 and l/1/i, is not clicked; the reply lists what was read (and
+ * what is near), and the caller can ask for that text (the user's decision on #440: a fuzzy match is never clicked).
  */
 import { runSomPipeline, detectOcrLanguage, type SomElement } from "../engine/ocr-bridge.js";
 
@@ -20,23 +20,37 @@ export interface TextCandidate {
 export type TextTarget =
   | { kind: "one"; target: TextCandidate; nth: number; of: number }
   | { kind: "several"; matches: TextCandidate[] }
-  | { kind: "none"; read: TextCandidate[] }
+  | { kind: "none"; read: TextCandidate[]; near: TextCandidate[] }
   | { kind: "nth_out_of_range"; matches: TextCandidate[]; nth: number };
 
 /**
- * The text as it is compared. Folded the same way on both sides, so it only ever makes two readings of the same
- * label equal: NFKC (full/half width), lower case, no white space (the engine adds and drops spaces between
- * characters), every dash and long-vowel mark as "-" (it reads "-" as "ー" or "・"), and o/0, l/1/i as one
- * character each (the ja engine's Latin misreads on win2's frames).
+ * The text as it is compared for a click: NFKC (full/half width), lower case, no white space (the engine adds and
+ * drops spaces between characters), and the dashes that mean the same ("‐", "–", "−" … as "-"). Only differences
+ * that cannot make two different words equal.
  */
 export function foldLabel(text: string): string {
   return text
     .normalize("NFKC")
     .toLowerCase()
     .replace(/\s+/gu, "")
-    .replace(/[‐-―−ーｰ・·-]/gu, "-")
+    .replace(/[\u2010-\u2015\u2212-]/gu, "-");
+}
+
+/**
+ * Looser still, for the reply only: the ja engine's Latin misreads on win2's frames (o/0, l/1/i) and "-" read as
+ * "ー" or "・". These can make two different words equal ("Mail" and "Mall", /code-review on #1087), so a label equal
+ * only this way is never clicked: it is listed as `near` for the caller to choose.
+ */
+export function foldConfusable(text: string): string {
+  return foldLabel(text)
+    .replace(/[\u30fc\uff70\u30fb\u00b7]/gu, "-")
     .replace(/0/gu, "o")
     .replace(/[1i|]/gu, "l");
+}
+
+/** Whether `text` has anything to match: a letter or a digit once folded. */
+export function hasMatchableText(text: string): boolean {
+  return /[\p{L}\p{N}]/u.test(foldLabel(text));
 }
 
 function candidate(el: SomElement): TextCandidate {
@@ -50,7 +64,11 @@ function candidate(el: SomElement): TextCandidate {
 export function matchText(elements: SomElement[], text: string, nth?: number): TextTarget {
   const wanted = foldLabel(text);
   const matches = wanted === "" ? [] : elements.filter((el) => foldLabel(el.text) === wanted).map(candidate);
-  if (matches.length === 0) return { kind: "none", read: elements.map(candidate) };
+  if (matches.length === 0) {
+    const loose = foldConfusable(text);
+    const near = loose === "" ? [] : elements.filter((el) => foldConfusable(el.text) === loose).map(candidate);
+    return { kind: "none", read: elements.map(candidate), near };
+  }
   if (nth !== undefined) {
     if (nth < 1 || nth > matches.length) return { kind: "nth_out_of_range", matches, nth };
     return { kind: "one", target: matches[nth - 1]!, nth, of: matches.length };

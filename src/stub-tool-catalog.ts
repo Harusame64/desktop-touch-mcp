@@ -1111,7 +1111,7 @@ export const STUB_TOOL_CATALOG: StubToolCatalogEntry[] = [
           "type": "number"
         },
         "text": {
-          "description": "Click the label with this text, read now on the window (windowTitle or hwnd is required) by OCR: for windows UI Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole label must match, ignoring width, case, spaces, dashes and the OCR's o/0 and l/1/I: 'Start' does not match 'Press Start to begin'. Nothing near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: text and clickAt); call again with one of those texts. When several match, nothing is clicked and context.matches lists them; pass nth. Not with x/y, captureId, origin or fixId.",
+          "description": "Click the label with this text, read now on the window (windowTitle or hwnd is required) by OCR: for windows UI Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole label must match, ignoring width, case, spaces and dashes: 'Start' does not match 'Press Start to begin'. Nothing near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: text and clickAt; context.near: labels equal but for the OCR's o/0, l/1/i); call again with one of those texts. When several match, nothing is clicked and context.matches lists them; pass nth. Not with x/y, captureId, origin or fixId.",
           "type": "string",
           "minLength": 1
         },

@@ -87,7 +87,8 @@ vi.mock("../../src/tools/_mouse-verify.js", () => ({
 vi.mock("../../src/tools/_capture-patch.js", () => ({ pixelsAtPoint: vi.fn() }));
 
 vi.mock("../../src/tools/_resolve-window.js", () => ({
-  resolveWindowTarget: vi.fn(async ({ windowTitle }: { windowTitle?: string }) => ({ title: windowTitle ?? "Ruffle", hwnd: 4242n, warnings: [] })),
+  // As the real one: a plain title answers null ("the caller handles it"); a handle answers its window.
+  resolveWindowTarget: vi.fn(async ({ hwnd }: { hwnd?: string }) => (hwnd !== undefined ? { title: "Ruffle", hwnd: BigInt(hwnd), warnings: [] } : null)),
 }));
 
 const { mockSom } = vi.hoisted(() => ({ mockSom: vi.fn() }));
@@ -97,7 +98,7 @@ vi.mock(import("../../src/engine/ocr-bridge.js"), async (importOriginal) => {
 });
 
 import { mouseClickHandler } from "../../src/tools/mouse.js";
-import { matchText, foldLabel } from "../../src/tools/_click-text.js";
+import { matchText, foldLabel, foldConfusable } from "../../src/tools/_click-text.js";
 import * as cursor from "../../src/engine/cursor.js";
 import * as nutjs from "../../src/engine/nutjs.js";
 import * as win32 from "../../src/engine/win32.js";
@@ -132,6 +133,7 @@ beforeEach(() => {
     { hwnd: 4242n, title: "Ruffle", isActive: true, zOrder: 0, isMinimized: false, isMaximized: false, region: { x: 0, y: 0, width: 1000, height: 700 }, processName: "ruffle.exe" },
   ] as never);
   vi.mocked(win32.getWindowRectByHwnd).mockReturnValue({ x: 0, y: 0, width: 1000, height: 700 });
+  vi.mocked(win32.getWindowRenderState).mockReturnValue(null);
   mockSom.mockResolvedValue({ somImage: null, elements: RUFFLE(), preprocessScale: 2, resolvedWindowTitle: "Ruffle" });
 });
 
@@ -142,13 +144,21 @@ describe("matchText: a whole label, folded the same on both sides", () => {
     expect(r.kind === "one" && r.target.clickAt).toEqual({ x: 300, y: 250 });
   });
 
-  it("width, case, spaces and dashes do not matter; the ja engine's o/0 and l/1/I do not either", () => {
+  it("width, case, spaces and dashes do not matter for a click", () => {
     expect(foldLabel("Ｓｔａｒｔ")).toBe(foldLabel("start"));
     expect(foldLabel("S t a r t")).toBe(foldLabel("Start"));
-    expect(foldLabel("1ー2項目")).toBe(foldLabel("1-2 項目"));
-    expect(foldLabel("Optionl")).toBe(foldLabel("Option 1"));
-    expect(foldLabel("Press Start tO begin")).toBe(foldLabel("Press Start to begin"));
+    expect(foldLabel("1–2 項目")).toBe(foldLabel("1-2項目"));
     expect(matchText(RUFFLE(), "1-2項目").kind).toBe("one");
+  });
+
+  it("the OCR's o/0, l/1/i and a dash read as ー/・ never make a click: those labels are listed as near (/code-review on #1087)", () => {
+    expect(foldLabel("Mall")).not.toBe(foldLabel("Mail"));
+    expect(foldConfusable("Mall")).toBe(foldConfusable("Mail"));
+    const mall = matchText([label("Mall", 100, 100), label("Quit", 100, 200)], "Mail");
+    expect(mall.kind).toBe("none");
+    expect(mall.kind === "none" && mall.near.map((c) => c.text)).toEqual(["Mall"]);
+    const dash = matchText([label("1ー2 項目", 100, 100)], "1-2 項目");
+    expect(dash.kind === "none" && dash.near.map((c) => c.text)).toEqual(["1ー2 項目"]);
   });
 
   it("nothing near is guessed: START is not STRRT, and the reply carries every label read", () => {
@@ -201,6 +211,43 @@ describe("mouse_click({windowTitle, text})", () => {
     const picked = reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: "Start", nth: 2 }));
     expect(mockMove).toHaveBeenCalledWith(300, 500, 0);
     expect(picked.clickedText).toEqual({ text: "Start", read: "start", nth: 2, of: 2 });
+  });
+
+  it("finds a window named by a plain title the way the OCR does (resolveWindowTarget answers null for it)", async () => {
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: "ruff", text: "Quit" }));
+    expect(mockSom).toHaveBeenCalledWith("Ruffle", 4242n, "ja");
+    expect(r.clickedText.read).toBe("Quit");
+  });
+
+  it("refuses a window that stays minimized: it reads blank", async () => {
+    vi.mocked(win32.getWindowRenderState).mockReturnValue({ minimized: true } as never);
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: "Quit" }));
+    expect(r.code).toBe("WindowMinimized");
+    expect(mockSom).not.toHaveBeenCalled();
+    expect(mockClick).not.toHaveBeenCalled();
+  });
+
+  it("lists at most 50 labels, and says how many more were read", async () => {
+    mockSom.mockResolvedValue({ somImage: null, elements: Array.from({ length: 60 }, (_, i) => label(`w${i}`, 10, i * 10)), preprocessScale: 2, resolvedWindowTitle: "Ruffle" });
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: "Begin" }));
+    expect(r.context.read).toHaveLength(50);
+    expect(r.context.readCut).toBe("10 more not listed");
+  });
+
+  it("says elementName was not used", async () => {
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: "Quit", elementName: "Quit" }));
+    expect(r.hints.warnings.some((w: string) => w.startsWith("elementName / elementId were not used"))).toBe(true);
+  });
+
+  it("refuses text without homing, and text with no letter or digit, before reading", async () => {
+    expect(reply(await mouseClickHandler({ ...CLICK, homing: false, windowTitle: "Ruffle", text: "Start" })).code).toBe("InvalidArgs");
+    expect(reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: " - " })).code).toBe("InvalidArgs");
+    expect(mockSom).not.toHaveBeenCalled();
+  });
+
+  it("a fixId call needs no x/y (the fix supplies them)", async () => {
+    const r = reply(await mouseClickHandler({ ...CLICK, fixId: "fix-none" }));
+    expect(r.error).toMatch(/fixId "fix-none" not found/);
   });
 
   it("needs a window, and does not mix with x/y, captureId or origin; nth needs text; x/y are required otherwise", async () => {
