@@ -12,7 +12,7 @@ import { describe, it, expect, vi } from "vitest";
 
 vi.mock("../../src/engine/nutjs.js", () => ({ screen: {}, Region: class {} }));
 
-const { detectUiaBlind, contentElementCount, titleBarChrome } = await import("../../src/engine/uia-bridge.js");
+const { detectUiaBlind, contentElementCount, titleBarChrome, uiaReadIsSparse } = await import("../../src/engine/uia-bridge.js");
 type Read = Parameters<typeof detectUiaBlind>[0];
 type El = Read["elements"][number];
 
@@ -111,6 +111,23 @@ describe("the system title bar is not counted as the window's content", () => {
     expect([...titleBarChrome(help)].map((e) => e.automationId).sort()).toEqual(["Close", "Help", "TitleBar"]);
   });
 
+  it("screenshot's uiaSparse: Ruffle's six caption elements are sparse, Notepad is not", () => {
+    expect(uiaReadIsSparse(read(ruffle()))).toBe(true);
+    expect(uiaReadIsSparse(read(notepad()))).toBe(false);
+  });
+
+  it("a small dialog whose client area is one fill Pane keeps its verdict: the caption still counts as the Pane's neighbours", () => {
+    const dialog = [el(1, "Pane", "", "", 186, 213, 792, 620), ...ruffle(),
+      el(2, "Button", "1", "OK", 700, 790, 75, 23), el(2, "Button", "2", "Cancel", 790, 790, 75, 23), el(2, "Text", "", "Save?", 200, 230, 200, 20)];
+    expect(detectUiaBlind(read(dialog))).toEqual({ blind: false });
+  });
+
+  it("a TitleBar with no rect takes none of the parts: a dialog's own Close could not be told apart", () => {
+    const list = [el(1, "Pane", "", "", 0, 0, 800, 600), el(1, "TitleBar", "TitleBar", "", 0, 0, 0, 0), el(2, "Button", "Close", "Close", 700, 500, 80, 24)];
+    (list[1] as { boundingRect: unknown }).boundingRect = null;
+    expect([...titleBarChrome(list)].map((e) => e.controlType)).toEqual(["TitleBar"]);
+  });
+
   it("a self-drawn caption (Chrome, WinUI) has no TitleBar element and is counted as before", () => {
     const chrome = [
       el(1, "Pane", "", "", 0, 0, 800, 40), el(1, "Pane", "", "", 0, 40, 800, 600), el(2, "Document", "", "", 0, 40, 800, 600),
@@ -121,12 +138,4 @@ describe("the system title bar is not counted as the window's content", () => {
     expect(detectUiaBlind(read(chrome))).toEqual({ blind: false });
   });
 
-  it("a canvas Pane under a standard caption: the caption's parts are not the Pane's actionable neighbours", () => {
-    // Depth 1 first (canvas, four buttons, TitleBar last), then the caption's parts: breadth-first.
-    const r = ruffle();
-    const canvas = el(1, "Pane", "", "", 190, 213, 800, 625);
-    const own = ["a", "b", "c", "d"].map((id, i) => el(1, "Button", id, id, 200 + i * 50, 700, 40, 24));
-    const list = [canvas, ...own, r[0]!, ...r.slice(1)];
-    expect(detectUiaBlind(read(list))).toEqual({ blind: true, reason: "single-giant-pane" });
-  });
 });

@@ -3303,8 +3303,9 @@ export function titleBarChrome(elements: UiElement[]): Set<UiElement> {
     if (bar.controlType !== "TitleBar") continue;
     chrome.add(bar);
     // One level under it, by id, and level with it: a dialog's own "Close" button sits below the caption.
+    // A TitleBar with no rect cannot tell its parts from a dialog's own: none is taken (/code-review on #1086).
     const band = bar.boundingRect;
-    const level = (r: UiElement["boundingRect"]) => band == null || (r != null && r.y < band.y + band.height && r.y + r.height > band.y);
+    const level = (r: UiElement["boundingRect"]) => band != null && r != null && r.y < band.y + band.height && r.y + r.height > band.y;
     const parts = elements.filter((el) => el.depth === bar.depth + 1 && CAPTION_PART_IDS.has(el.automationId) && level(el.boundingRect));
     for (const part of parts) chrome.add(part);
     const menu = parts.find((el) => el.automationId === "SystemMenuBar")?.boundingRect;
@@ -3322,6 +3323,14 @@ export function titleBarChrome(elements: UiElement[]): Set<UiElement> {
 /** How many elements the read has besides the system title bar (`titleBarChrome`). */
 export function contentElementCount(result: Pick<UiElementsResult, "elementCount" | "elements">): number {
   return result.elementCount - titleBarChrome(result.elements).size;
+}
+
+/**
+ * screenshot's `hints.uiaSparse`: fewer than 5 elements, or nothing but the system title bar (a canvas app such as
+ * Ruffle reads as its caption alone, #1086).
+ */
+export function uiaReadIsSparse(result: Pick<UiElementsResult, "elementCount" | "elements">): boolean {
+  return result.elementCount < UIA_BLIND_MIN_ELEMENTS || contentElementCount(result) === 0;
 }
 
 /**
@@ -3357,13 +3366,10 @@ export function detectUiaBlind(
     return { blind: false, undecided: "truncated_tree" };
   }
 
-  // The system title bar is not the window's content (see titleBarChrome).
-  const chrome = titleBarChrome(result.elements);
-
   // Condition A: total element count is critically low, or there is nothing but the system title bar. The caption is
   // not taken off the count in general: a message box or a tool window has two to four controls of its own and UIA
   // reads them well (win2: a 4-button tool window would have read blind). Ruffle has none (#1086).
-  if (result.elementCount < UIA_BLIND_MIN_ELEMENTS || contentElementCount(result) === 0) {
+  if (uiaReadIsSparse(result)) {
     return { blind: true, reason: "too-few-elements" };
   }
 
@@ -3382,11 +3388,11 @@ export function detectUiaBlind(
       if (giantPane) {
         // Allow up to 4 other actionable elements before we accept the tree as valid.
         // This prevents false positives on apps that wrap everything in one Pane
-        // but still expose buttons/edits inside it.
+        // but still expose buttons/edits inside it. The system title bar's parts still count here: without them a
+        // small dialog whose client area is one fill Pane read blind (/code-review on #1086).
         const otherActionable = result.elements.filter(
           (el) =>
             el !== giantPane &&
-            !chrome.has(el) &&
             el.boundingRect != null &&
             el.boundingRect.width >= 4 &&
             el.boundingRect.height >= 4 &&

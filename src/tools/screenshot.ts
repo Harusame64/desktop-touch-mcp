@@ -6,7 +6,7 @@ import { captureAndDiff, captureAllLayers, hasBuffer } from "../engine/layer-buf
 import type { WindowInfo } from "../engine/layer-buffer.js";
 import { getWindows } from "../engine/nutjs.js";
 import { enumMonitors, getVirtualScreen, getWindowTitleW, getWindowRectByHwnd, enumWindowsInZOrder, getWindowRenderState } from "../engine/win32.js";
-import { getUiElements, extractActionableElements, WINUI3_CLASS_RE, detectUiaBlind, contentElementCount } from "../engine/uia-bridge.js";
+import { getUiElements, extractActionableElements, WINUI3_CLASS_RE, detectUiaBlind, uiaReadIsSparse } from "../engine/uia-bridge.js";
 import type { UiElementsResult } from "../engine/uia-bridge.js";
 import { recognizeWindow, recognizeWindowByHwnd, ocrWordsToLines, ocrWordsToActionable, runOcr, mergeNearbyWords, undoTextAngle, ocrCaptureOptions, runSomPipeline, snapToDictionary, detectOcrLanguage, ocrLanguageWarning } from "../engine/ocr-bridge.js";
 import type { OcrDictionaryEntry, OcrWord } from "../engine/ocr-bridge.js";
@@ -832,7 +832,7 @@ export const screenshotHandler = async (args: {
         const winui3 = WINUI3_CLASS_RE.test(raw?.windowClassName ?? "");
         // A read of nothing but the system title bar is sparse too: a window whose content UIA cannot see still has
         // its caption (Ruffle, #1086).
-        const uiaSparse = raw !== null && (raw.elementCount < 5 || contentElementCount(raw) === 0);
+        const uiaSparse = raw !== null && uiaReadIsSparse(raw);
         const cacheStateHints = buildCacheStateHints(targetHwnd, invalidation);
         const hints: {
           winui3: boolean;
@@ -858,7 +858,7 @@ export const screenshotHandler = async (args: {
         // OCR fallback — fires when:
         //   - always requested, OR
         //   - auto + UIA has no actionable elements, OR
-        //   - auto + UIA is sparse (< 5 elements, typical for Chrome)
+        //   - auto + UIA is sparse (< 5 elements, typical for Chrome, or nothing but the title bar: canvas apps)
         const shouldOcr =
           !ocrTerminalTried && (ocrFallback === "always" ||
           (ocrFallback === "auto" && (result.actionable.length === 0 || uiaSparse || isChromium)));
