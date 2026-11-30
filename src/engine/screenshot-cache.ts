@@ -58,6 +58,14 @@ export interface CaptureGeometry {
     pid?: number;
     processStartTimeMs?: number;
   };
+  /**
+   * The size of what the capture scaled, in window pixels: its frame, or the region cut from it. A click compares
+   * the window now on the capture's own grid (#1078): the image's size alone cannot give it back once scaled
+   * (several sides round to one, and the window may have been resized since). Absent on older captures.
+   */
+  cropSize?: { width: number; height: number };
+  /** The capture was made grey: a click compares the window now in grey too (#1078). */
+  grayscale?: true;
 }
 
 export interface PersistedCapture {

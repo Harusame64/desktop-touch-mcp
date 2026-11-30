@@ -140,10 +140,14 @@ export function buildImageResponse(opts: {
   structured?: Record<string, unknown>;
   /** Public #1070 — the window's pid / process start time, saved with the geometry (native; injected to keep this module native-free). */
   identify?: WindowIdentify;
+  /** What the capture scaled (its frame or the region cut from it), saved with the geometry (not in the reply). */
+  cropSize?: { width: number; height: number };
+  /** The capture was made grey, saved with the geometry (not in the reply). */
+  grayscale?: boolean;
 }): ToolResult {
-  const { textBlocks, structured, identify, ...blockOpts } = opts;
+  const { textBlocks, structured, identify, cropSize, grayscale, ...blockOpts } = opts;
   // Public #1070: the same geometry is saved with the capture, so a click can name the capture instead of copying it.
-  const geometry = captureGeometry(structured, identify);
+  const geometry = captureGeometry(structured, identify, cropSize, grayscale);
   const { blocks, warning, captureId, uri } = buildImageBlocks(
     geometry ? { ...blockOpts, meta: { ...blockOpts.meta, geometry } } : blockOpts,
   );
@@ -174,6 +178,8 @@ export type WindowIdentify = (hwnd: string) => { pid: number; processStartTimeMs
 export function captureGeometry(
   structured: Record<string, unknown> | undefined,
   identify?: WindowIdentify,
+  cropSize?: { width: number; height: number },
+  grayscale?: boolean,
 ): CaptureGeometry | undefined {
   if (!structured || !("origin" in structured)) return undefined;
   const origin = structured.origin as CaptureGeometry["origin"];
@@ -185,6 +191,8 @@ export function captureGeometry(
     origin,
     scale,
     window: { hwnd: w.hwnd, title: w.title, rect: w.rect ?? null, ...(ident && { pid: ident.pid, processStartTimeMs: ident.processStartTimeMs }) },
+    ...(cropSize && { cropSize: { width: cropSize.width, height: cropSize.height } }),
+    ...(grayscale && { grayscale: true as const }),
   };
 }
 
