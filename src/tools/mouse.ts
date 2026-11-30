@@ -28,6 +28,7 @@ import { ok } from "./_types.js";
 import type { ToolResult } from "./_types.js";
 import { failWith, failCode, failArgs } from "./_errors.js";
 import { parseWindowHandle } from "../engine/aim.js";
+import { pixelsAtPoint } from "./_capture-patch.js";
 import { loadCaptureSpace, imagePointToScreen, captureWindowNow, type CaptureSpace, type CaptureWindowNow } from "./_capture-space.js";
 import { withRichNarration, narrateParam } from "./_narration.js";
 import { makeCommitWrapper, withEnvelopeIncludeSchema } from "./_envelope.js";
@@ -840,6 +841,12 @@ export const mouseClickHandler = async ({
         );
       }
       perceptionEnv = ag.summary;
+    }
+
+    // Plan item 3 of #1070: is what is under the point now what the capture showed there? Read before the cursor
+    // moves, so a hover the move itself causes is not counted.
+    if (captureReport && fromCapture?.pinned !== undefined && verifyDelivery) {
+      captureReport.report.pixelsAtPoint = await pixelsAtPoint(fromCapture.space, { x, y }, { x: tx, y: ty }, fromCapture.pinned);
     }
 
     // Move cursor to (tx, ty) BEFORE the pre-click snapshot so that
