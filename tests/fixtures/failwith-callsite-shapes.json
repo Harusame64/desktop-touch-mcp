@@ -356,42 +356,42 @@
     },
     {
       "file": "src/tools/mouse.ts",
-      "line": 515,
+      "line": 561,
       "tool": "mouse_move",
       "errKind": "identifier",
       "contextShape": "none"
     },
     {
       "file": "src/tools/mouse.ts",
-      "line": 544,
+      "line": 687,
       "tool": "mouse_click",
       "errKind": "new-error",
       "contextShape": "none"
     },
     {
       "file": "src/tools/mouse.ts",
-      "line": 808,
+      "line": 972,
       "tool": "mouse_click",
       "errKind": "identifier",
       "contextShape": "none"
     },
     {
       "file": "src/tools/mouse.ts",
-      "line": 884,
+      "line": 1072,
       "tool": "mouse_drag",
       "errKind": "new-error",
       "contextShape": "object-hoisted"
     },
     {
       "file": "src/tools/mouse.ts",
-      "line": 1040,
+      "line": 1229,
       "tool": "mouse_drag",
       "errKind": "identifier",
       "contextShape": "none"
     },
     {
       "file": "src/tools/mouse.ts",
-      "line": 2131,
+      "line": 2320,
       "tool": "get_cursor_position",
       "errKind": "identifier",
       "contextShape": "none"
@@ -454,21 +454,21 @@
     },
     {
       "file": "src/tools/screenshot.ts",
-      "line": 1260,
+      "line": 1264,
       "tool": "screenshot",
       "errKind": "identifier",
       "contextShape": "none"
     },
     {
       "file": "src/tools/screenshot.ts",
-      "line": 1523,
+      "line": 1530,
       "tool": "screenshot",
       "errKind": "string-literal",
       "contextShape": "object-plain"
     },
     {
       "file": "src/tools/screenshot.ts",
-      "line": 1630,
+      "line": 1637,
       "tool": "get_screen_info",
       "errKind": "identifier",
       "contextShape": "none"

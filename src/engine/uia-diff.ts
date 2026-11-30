@@ -72,7 +72,13 @@ export type DiffDegraded =
    * narration wrapper cannot see the fix, so its snapshots would describe the
    * window the caller asked for while the action went somewhere else.
    */
-  | "fix_target_unknown";
+  | "fix_target_unknown"
+  /**
+   * Public #1070 — the call clicked in a capture (`captureId`). The handler acts on the window the capture was of, by
+   * handle, and does not use `windowTitle`; this wrapper cannot see the capture, so its snapshots could describe
+   * another window.
+   */
+  | "capture_target_unknown";
 
 export interface UiaDiffResult {
   appeared: AppearedItem[];

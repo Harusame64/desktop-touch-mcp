@@ -721,6 +721,24 @@ describe("ADR-036 — rich narration does not describe a window it cannot addres
     expect(richOf(r).diffSource).toBe("uia");
   });
 
+  it("public #1070: withholds under a captureId on a tool that retargets by capture", async () => {
+    // mouse_click / mouse_drag act on the capture's window by handle and do not use windowTitle, so a diff taken by
+    // the title argument could describe a window nobody touched.
+    windows = [{ hwnd: 0x2222n, title: "Ledger" }];
+    const byCapture = withRichNarration("mouse_click", innerHandler as never, { windowTitleKey: "windowTitle", captureRetargets: true });
+    const r = await byCapture({ windowTitle: "Ledger", captureId: "abc-0123456789abcdef", narrate: "rich" } as never);
+    expect(richOf(r).diffDegraded).toBe("capture_target_unknown");
+    expect(mockGetUiElements).not.toHaveBeenCalled();
+    expect(innerHandler).toHaveBeenCalled();
+  });
+
+  it("public #1070: a tool that does not retarget by capture narrates as before when given a captureId", async () => {
+    windows = [{ hwnd: 0x2222n, title: "Ledger" }];
+    const r = await narrated({ windowTitle: "Ledger", captureId: "abc-0123456789abcdef", name: "OK", narrate: "rich" } as never);
+    expect(richOf(r).diffDegraded).toBeUndefined();
+    expect(richOf(r).diffSource).toBe("uia");
+  });
+
   it("an EMPTY fixId is not a fixId — the handlers read it that way and so does this", async () => {
     // Both schemas accept `fixId: ""`, and the handlers test `if (fixId)`. A
     // wrapper testing for PRESENCE withheld a correct diff from an ordinary

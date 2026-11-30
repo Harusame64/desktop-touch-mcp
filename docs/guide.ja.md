@@ -500,7 +500,7 @@ V2 は、座標ベースのクリックをエンティティベースの操作�
 1. `browser_click(selector)` — Chrome / Edge（CDP 経由、リペイントで座標がずれない）
 2. `desktop_act(lease)` — ネイティブウィンドウ・ダイアログ・視覚のみの対象（`desktop_discover` 後に使用）
 3. `click_element(name | automationId)` — `desktop_act` が `ok:false` の場合の UIA フォールバック（リスト・ツリー・グリッドの項目には使わない。その Invoke は項目を開く・実行する・編集を始める）
-4. `mouse_click(x, y)` — 最終手段（`dotByDot` スクリーンショットの `origin`・`scale` が必要）
+4. `mouse_click(x, y)` — 最終手段（`dotByDot` スクリーンショットの `captureId`、または `origin`・`scale` が必要）
 
 ### V2 を無効にする（キルスイッチ）
 
