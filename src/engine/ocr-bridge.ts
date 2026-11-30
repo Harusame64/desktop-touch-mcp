@@ -88,13 +88,16 @@ async function runOcrExe(pngBytes: Buffer, language: string, timeoutMs: number):
       reject(new Error(`win-ocr.exe timed out after ${timeoutMs}ms`));
     }, timeoutMs);
 
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (d: Buffer) => { stdout += d.toString("utf8"); });
-    child.stderr.on("data", (d: Buffer) => { stderr += d.toString("utf8"); });
+    // Bytes are kept until the end and decoded once: a character split across two pipe chunks, decoded chunk by
+    // chunk, comes out as two U+FFFD (/code-review on #1085: a native-size read of a Japanese window crosses more).
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    child.stdout.on("data", (d: Buffer) => { stdoutChunks.push(d); });
+    child.stderr.on("data", (d: Buffer) => { stderrChunks.push(d); });
     child.on("close", (code) => {
       clearTimeout(timer);
-      const out = stdout.trim();
+      const out = Buffer.concat(stdoutChunks).toString("utf8").trim();
+      const stderr = Buffer.concat(stderrChunks).toString("utf8");
       if (!out && code !== 0) {
         reject(new Error(`win-ocr.exe exited ${String(code)}: ${stderr.slice(0, 400)}`));
       } else {
@@ -434,17 +437,17 @@ export async function recognizeWindowByHwnd(
 
   // Use PrintWindow (PW_RENDERFULLCONTENT) so the window is captured correctly
   // even when it is behind other windows (e.g. Claude Code covering Paint).
-  const maxDim = 1280;
-  const captured = await captureWindowBackground(hwnd, maxDim);
+  const captured = await captureWindowBackground(hwnd, ocrCaptureOptions(hwnd));
 
   // Internal #246: a WGC frame covers the visible frame, not the rect (7 px inside it on win2's
   // machine); map its words through what it covers. Unreadable, moved, or not the capture's shape →
-  // the rect, as before.
-  const frame = capturedFrameRect(hwnd, captured.source, region, captured) ?? region;
+  // the rect, as before. The shape is the frame's own size: the OCR scale rounds each side on its own, and
+  // on a short window that alone is past the 0.5 % the check allows (/code-review on #1085).
+  const frame = capturedFrameRect(hwnd, captured.source, region, captured.sourceSize ?? captured) ?? region;
   origin.x = frame.x;
   origin.y = frame.y;
 
-  // Scale factors: image may be downscaled, OCR bboxes are in image coords
+  // Scale factors: the image is scaled for OCR (`ocrReadScale`, usually up), OCR bboxes are in image coords
   const scaleX = frame.width / captured.width;
   const scaleY = frame.height / captured.height;
 
@@ -465,6 +468,38 @@ export async function recognizeWindowByHwnd(
   // merged rects back onto the ink.
   const words = undoTextAngle(mergeNearbyWords(scaledWords), rawWords.deskew, { scaleX, scaleY, offsetX: 0, offsetY: 0 });
   return { words, origin };
+}
+
+/** Windows OCR reads UI text best at about 1.5× its size on a 96-dpi screen (win2 on #1070's spike: 80 labels). */
+const OCR_UPSCALE_AT_96_DPI = 1.5;
+/** `OcrEngine.MaxImageDimension`: one pixel more on a side and the whole read fails (win2). */
+const OCR_MAX_SIDE = 10_000;
+/** A 4K window at 96 dpi read at 1.5× is 17.8 MP: ~590 ms and ~250 MB in win-ocr.exe (win2). Beyond, the image shrinks. */
+const OCR_MAX_MEGAPIXELS = 18;
+
+/**
+ * The factor a window image of `width`×`height` is scaled by before OCR. Text is drawn `dpi`/96 times as large on a
+ * scaled display, so the 1.5× that suits 96 dpi falls to 1× at 144 dpi (win2: on text already that large, more
+ * upscaling only turned exact reads into near ones); it is never below 1 for that reason. The engine's side limit
+ * and a megapixel budget can bring it lower, below 1 for a huge window.
+ *
+ * Before: every OCR read took the window downscaled to 1280 px, and on a maximized window that lost 35 of 80
+ * labels (a 9pt form read nothing); at native ×1.5, 4 (win2 on #1070's spike).
+ */
+export function ocrReadScale(width: number, height: number, dpi: number): number {
+  if (!(width > 0) || !(height > 0)) return 1;
+  const textScale = Number.isFinite(dpi) && dpi > 0 ? dpi / 96 : 1;
+  const wanted = Math.max(1, OCR_UPSCALE_AT_96_DPI / textScale);
+  const bySide = OCR_MAX_SIDE / Math.max(width, height);
+  const byArea = Math.sqrt((OCR_MAX_MEGAPIXELS * 1_000_000) / (width * height));
+  // Rounded down a little so the scaled image's rounded size stays within both limits.
+  return Math.min(wanted, Math.floor(Math.min(bySide, byArea) * 1000) / 1000);
+}
+
+/** Capture options for an OCR read of `hwnd`: native pixels, scaled by `ocrReadScale` for the window's dpi. */
+export function ocrCaptureOptions(hwnd: unknown): { scaleBy: (width: number, height: number) => number } {
+  const dpi = getWindowDpi(hwnd);
+  return { scaleBy: (width, height) => ocrReadScale(width, height, dpi) };
 }
 
 /**
