@@ -268,6 +268,7 @@ Clicking — priority order:
 browser_click(selector)               → Chrome / Edge (CDP, stable across repaints)
 desktop_act(lease, action='click')    → native / dialog / visual (entity-based; use after desktop_discover)
 click_element(name | automationId)    → native UIA fallback if desktop_act returns ok:false (not for list/tree/grid items)
+mouse_click(windowTitle, text, nth?) → a label read now by OCR, for windows UIA cannot see into (games, Ruffle)
 mouse_click(x, y, captureId? | origin?+scale?) → pixel last resort; captureId / origin+scale from dotByDot screenshots only
 ```
 

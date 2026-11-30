@@ -784,6 +784,11 @@ export interface SomPipelineResult {
   somImage: { base64: string; mimeType: "image/png" } | null;
   /** Structured element list with ID-to-coordinate mapping. */
   elements: SomElement[];
+  /**
+   * The word spans before the element pass joins neighbours (stage 1, gap 12 px), screen-absolute. Absent on the early
+   * returns that read nothing.
+   */
+  spans?: Array<{ text: string; clickAt: { x: number; y: number }; region: { x: number; y: number; width: number; height: number } }>;
   /** Upscale factor used during OCR preprocessing (for debugging). */
   preprocessScale: number;
   /** Full title of the resolved window. When hwnd is passed, reflects the window's current title rather than the windowTitle argument. */
@@ -1137,5 +1142,12 @@ export async function runSomPipeline(
 
   console.error(`[SoM] total pipeline: ${(performance.now() - _somT0).toFixed(1)}ms`);
 
-  return { somImage, elements, preprocessScale: effectiveScale, resolvedWindowTitle, resolvedHwnd: resolvedHwndOf(targetHwnd) };
+  // The stage-1 spans as well: the element pass joins neighbours up to 35 px apart ("OK Cancel"), and a caller
+  // matching one label needs them apart (mouse_click({text}), /code-review on #1087).
+  const spans = snapped.filter((w) => w.text.trim().length > 0).map((w) => ({
+    text: w.text.trim(),
+    clickAt: { x: Math.round(w.bbox.x + w.bbox.width / 2), y: Math.round(w.bbox.y + w.bbox.height / 2) },
+    region: { ...w.bbox },
+  }));
+  return { somImage, elements, spans, preprocessScale: effectiveScale, resolvedWindowTitle, resolvedHwnd: resolvedHwndOf(targetHwnd) };
 }

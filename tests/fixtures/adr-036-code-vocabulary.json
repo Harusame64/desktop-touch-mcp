@@ -107,6 +107,8 @@
     "MissingComponent",
     "ProceduralMemoryKUpperBoundExceeded",
     "SemanticMemoryKUpperBoundExceeded",
+    "TextNotFound",
+    "TextNotUnique",
     "Unknown",
     "UnknownScheme",
     "ValueNotApplied",

@@ -685,6 +685,14 @@ const SUGGESTS: Record<string, string[]> = {
     "Nothing was clicked: the window the capture was of is minimized and was not restored (homing:false, or restoring it was refused), so its old place on screen belongs to whatever is behind it.",
     "Restore it with focus_window, or click again with homing on (the default), which brings it forward first.",
   ],
+  // Public #1068 / #1070: mouse_click({text}) clicks only a whole label read now; these click nothing.
+  TextNotFound: [
+    "context.read lists every label read now (context.near: those equal to the text but for the OCR's o/0, l/1/i or a dash read as ー/・); if one is the one you meant (OCR misreads stylised text), call again with its text.",
+    "Text that is part of a longer label is not matched; a label UI Automation can see is clicked by click_element.",
+  ],
+  TextNotUnique: [
+    "Pass nth (1-based, top to bottom then left to right) to pick one of context.matches.",
+  ],
   CaptureWindowGone: [
     "Nothing was clicked: the window the capture was of is gone (closed, or its handle now names another window), so no window holds the image's pixels.",
     "Do NOT retry the same coordinates without captureId: whatever is at that place now would take the click. Take a new screenshot of the window that is there now and click in that capture.",

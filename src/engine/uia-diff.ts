@@ -78,7 +78,8 @@ export type DiffDegraded =
    * handle, and does not use `windowTitle`; this wrapper cannot see the capture, so its snapshots could describe
    * another window.
    */
-  | "capture_target_unknown";
+  | "capture_target_unknown"
+  | "text_target_unknown";
 
 export interface UiaDiffResult {
   appeared: AppearedItem[];
