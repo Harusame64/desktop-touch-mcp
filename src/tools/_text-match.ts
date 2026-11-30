@@ -80,36 +80,20 @@ export function matchText(elements: SomElement[], text: string, nth?: number): T
 
 /**
  * Spans farther apart than this many line heights are separate controls ([OK]  [Cancel]: ~50 px apart at 12 px); words
- * of one label are a space apart (~0.3 of a line). A span closer than this to another in its element is a word of a
- * longer label and is not offered on its own, so "Start" in "Press Start to begin" stays unmatched even when the OCR
- * left wide gaps between its words (codex on #1087).
+ * of one label are a space apart (~0.3 of a line). Spans closer than this stay one label, so "Start" in "Press Start
+ * to begin" stays unmatched even when the OCR left wide gaps between its words (codex on #1087).
  */
 const SEPARATE_CONTROL_GAP = 1.5;
 
 type Span = NonNullable<SomPipelineResult["spans"]>[number];
 
-/** Whether `sp` stands apart from every other span on its row inside the same element. */
-function standsApart(sp: Span, all: Span[], element: SomElement): boolean {
-  const inside = (r: Span["region"]) => {
-    const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
-    const e = element.region;
-    return cx >= e.x && cx <= e.x + e.width && cy >= e.y && cy <= e.y + e.height;
-  };
-  for (const o of all) {
-    if (o === sp || !inside(o.region)) continue;
-    const h = (sp.region.height + o.region.height) / 2;
-    if (Math.abs(o.clickAt.y - sp.clickAt.y) >= h * 0.6) continue; // another row
-    const gap = Math.max(o.region.x - (sp.region.x + sp.region.width), sp.region.x - (o.region.x + o.region.width));
-    if (gap < h * SEPARATE_CONTROL_GAP) return false;
-  }
-  return true;
-}
-
 /**
- * The labels to match and to list: the SoM elements, except that an element whose word spans all stand apart like
- * separate controls is replaced by those spans (the element pass joins neighbours up to 35 px apart, so [OK]
- * [Cancel] come back as one element "OK Cancel", whose centre is between the buttons). An element whose words are
- * a sentence keeps its one label. Reading order: by row (centres within 0.6 of a line), then left to right.
+ * The labels to match and to list: the SoM elements, except that an element whose word spans fall into more than one
+ * group is replaced by those groups. Spans on one row closer than SEPARATE_CONTROL_GAP line heights form a group (the
+ * words of one label); a wider gap, or another row, starts a new one. The element pass joins neighbours up to 35 px
+ * apart, so [OK] [Cancel] come back as one element "OK Cancel", whose centre is between the buttons, and [New Game]
+ * [Quit] as "New Game Quit" (codex on #1088): they become "OK" and "Cancel", "New Game" and "Quit". An element whose
+ * words are one sentence keeps its one label. Reading order: by row (centres within 0.6 of a line), then left to right.
  */
 export function labelsOf(som: Pick<SomPipelineResult, "elements" | "spans">): SomElement[] {
   const spans = som.spans ?? [];
@@ -119,14 +103,43 @@ export function labelsOf(som: Pick<SomPipelineResult, "elements" | "spans">): So
   };
   const out: SomElement[] = [];
   for (const el of som.elements) {
-    const own = spans.filter((sp) => inside(sp, el));
-    if (own.length >= 2 && own.every((sp) => standsApart(sp, own, el))) {
-      for (const sp of own) out.push({ id: 0, text: sp.text, clickAt: sp.clickAt, region: sp.region, confidence: el.confidence });
-    } else {
-      out.push(el);
-    }
+    const groups = groupsOf(spans.filter((sp) => inside(sp, el)));
+    if (groups.length < 2) { out.push(el); continue; }
+    for (const g of groups) out.push({ id: 0, ...g, confidence: el.confidence });
   }
   return inReadingOrder(out);
+}
+
+/** The spans of one element, grouped into labels: same row and closer than SEPARATE_CONTROL_GAP line heights. */
+function groupsOf(own: Span[]): Array<Pick<SomElement, "text" | "clickAt" | "region">> {
+  const rows: Span[][] = [];
+  for (const sp of [...own].sort((a, b) => a.clickAt.y - b.clickAt.y)) {
+    const row = rows[rows.length - 1];
+    const ref = row?.[0];
+    if (row && ref && Math.abs(sp.clickAt.y - ref.clickAt.y) < ((sp.region.height + ref.region.height) / 2) * 0.6) row.push(sp);
+    else rows.push([sp]);
+  }
+  const groups: Span[][] = [];
+  for (const row of rows) {
+    row.sort((a, b) => a.region.x - b.region.x);
+    let cur: Span[] = [];
+    for (const sp of row) {
+      const prev = cur[cur.length - 1];
+      const h = prev ? (prev.region.height + sp.region.height) / 2 : 0;
+      if (prev && sp.region.x - (prev.region.x + prev.region.width) < h * SEPARATE_CONTROL_GAP) cur.push(sp);
+      else { if (cur.length > 0) groups.push(cur); cur = [sp]; }
+    }
+    if (cur.length > 0) groups.push(cur);
+  }
+  return groups.map((g) => {
+    const x = Math.min(...g.map((s) => s.region.x)), y = Math.min(...g.map((s) => s.region.y));
+    const right = Math.max(...g.map((s) => s.region.x + s.region.width)), bottom = Math.max(...g.map((s) => s.region.y + s.region.height));
+    return {
+      text: g.map((s) => s.text).join(" "),
+      clickAt: { x: Math.round((x + right) / 2), y: Math.round((y + bottom) / 2) },
+      region: { x, y, width: right - x, height: bottom - y },
+    };
+  });
 }
 
 function inReadingOrder(labels: SomElement[]): SomElement[] {

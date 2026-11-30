@@ -222,6 +222,18 @@ describe("labelsOf: the element pass joins neighbours, so the spans are matched 
     expect(load.kind === "one" && load.target.clickAt).toEqual({ x: 130, y: 450 });
   });
 
+  it("an element with a label of two words beside a separate control becomes those two labels (codex on #1088)", () => {
+    const w = (text: string, x: number, width: number) => ({ text, clickAt: { x: x + width / 2, y: 410 }, region: { x, y: 400, width, height: 20 } });
+    const som = {
+      elements: [{ id: 1, text: "New Game Quit", clickAt: { x: 200, y: 410 }, region: { x: 100, y: 400, width: 200, height: 20 }, confidence: 0.9 }],
+      spans: [w("New", 100, 40), w("Game", 160, 50), w("Quit", 242, 40)], // gaps 20 and 32 px at 20 px high
+    };
+    expect(labelsOf(som).map((l) => l.text)).toEqual(["New Game", "Quit"]);
+    const quit = matchText(labelsOf(som), "Quit");
+    expect(quit.kind === "one" && quit.target.clickAt).toEqual({ x: 262, y: 410 });
+    expect(matchText(labelsOf(som), "New Game").kind).toBe("one");
+  });
+
   it("reads a row left to right though its boxes differ by a pixel or two (/code-review on #1088)", () => {
     const som = {
       elements: [label("Cancel", 400, 399), label("OK", 300, 400), label("Next", 300, 460)],
