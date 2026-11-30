@@ -21,7 +21,7 @@ Enhance the `desktop-touch-mcp` server to handle UI applications where the stand
 The formal session plan (`/memories/session/plan.md`) scoped the implementation to:
 
 1. **Step 1 (TypeScript):** UIA Sparsity detection (`detectUiaBlind()`)
-   - Detect "UIA-Blind" scenarios: `< 5 elements` OR `single giant Pane ≥ 90% window area` (the system title bar and its caption parts are not counted, #1086)
+   - Detect "UIA-Blind" scenarios: `< 5 elements` OR `single giant Pane ≥ 90% window area` OR nothing but the system title bar (#1086)
    - Constants: `UIA_BLIND_MIN_ELEMENTS = 5`, `UIA_BLIND_PANE_AREA_RATIO = 0.9`
    - Location: `src/engine/uia-bridge.ts`
 
@@ -110,7 +110,7 @@ export function detectUiaBlind(
 - `const UIA_BLIND_PANE_AREA_RATIO = 0.9`
 
 **Logic:**
-1. **Condition A:** `elementCount < 5` → `{ blind: true, reason: "too-few-elements" }` (not counting the system title bar: `contentElementCount`)
+1. **Condition A:** `elementCount < 5` → `{ blind: true, reason: "too-few-elements" }` or `contentElementCount == 0` (nothing but the system title bar)
 2. **Condition B:** If single Pane exists with `(paneArea / windowArea) >= 0.9` AND `otherActionable.length < 5` → `{ blind: true, reason: "single-giant-pane" }`
    - Gracefully handles `windowRect === null` (skips check)
    - Allows 4 small items near the giant Pane (prevents false positives)

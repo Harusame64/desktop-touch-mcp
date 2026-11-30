@@ -3281,11 +3281,12 @@ const UIA_BLIND_MIN_ELEMENTS = 5;
 const UIA_BLIND_PANE_AREA_RATIO = 0.9;
 
 /** The caption parts Windows' own frame exposes under a TitleBar; automation ids are not localised (names are). */
-const CAPTION_PART_IDS = new Set(["SystemMenuBar", "Minimize-Restore", "Maximize-Restore", "Close"]);
+// "Help" is the "?" button of a WinForms HelpButton form (win2, internal dev/w-ocr-text-click-ruffle 75ad676e).
+const CAPTION_PART_IDS = new Set(["SystemMenuBar", "Minimize-Restore", "Maximize-Restore", "Close", "Help"]);
 
 /**
  * The elements of the system title bar: each `TitleBar` element, the caption parts under it (the system menu bar
- * and the minimise / maximise / close buttons, one level deeper, by automation id), and the system menu's item
+ * and the minimise / maximise / close / help buttons, one level deeper, by automation id), and the system menu's item
  * (two levels deeper, on the system menu bar's own rect). Windows draws these for every window with a standard
  * caption, so they say nothing about whether UIA can see the window's content. Ruffle 0.8.0 reads as exactly these
  * six and nothing else, and that was 6 ≥ 5, "not blind", so discover never ran OCR on it (win2, internal
@@ -3359,8 +3360,10 @@ export function detectUiaBlind(
   // The system title bar is not the window's content (see titleBarChrome).
   const chrome = titleBarChrome(result.elements);
 
-  // Condition A: total element count is critically low
-  if (contentElementCount(result) < UIA_BLIND_MIN_ELEMENTS) {
+  // Condition A: total element count is critically low, or there is nothing but the system title bar. The caption is
+  // not taken off the count in general: a message box or a tool window has two to four controls of its own and UIA
+  // reads them well (win2: a 4-button tool window would have read blind). Ruffle has none (#1086).
+  if (result.elementCount < UIA_BLIND_MIN_ELEMENTS || contentElementCount(result) === 0) {
     return { blind: true, reason: "too-few-elements" };
   }
 

@@ -91,6 +91,26 @@ describe("the system title bar is not counted as the window's content", () => {
     expect([...chrome].some((e) => e.name === "Close")).toBe(false);
   });
 
+  it("a small dialog keeps its own few controls: only a read of nothing but the caption is blind (win2's round 2)", () => {
+    // A message box: the caption and two controls of its own.
+    const box = [...ruffle(), el(1, "Text", "65535", "Saved.", 200, 230, 200, 20), el(1, "Button", "2", "OK", 400, 280, 75, 23)];
+    expect(contentElementCount(read(box))).toBe(2);
+    expect(detectUiaBlind(read(box))).toEqual({ blind: false });
+    // A WinForms tool window: only a 21×21 Close under its TitleBar, and four buttons of its own.
+    const tool = [
+      el(1, "TitleBar", "TitleBar", "", 200, 185, 300, 22), ...["a", "b", "c", "d"].map((id, i) => el(1, "Button", id, id, 210 + i * 60, 240, 50, 23)),
+      el(2, "Button", "Close", "閉じる", 476, 186, 21, 21),
+    ];
+    expect(titleBarChrome(tool).size).toBe(2);
+    expect(detectUiaBlind(read(tool))).toEqual({ blind: false });
+  });
+
+  it("a WinForms help form's \"?\" button (id Help) is a caption part", () => {
+    const help = [el(1, "TitleBar", "TitleBar", "", 200, 185, 300, 28), el(1, "Edit", "e", "", 210, 230, 200, 23),
+      el(2, "Button", "Help", "コンテキスト ヘルプ", 420, 183, 30, 30), el(2, "Button", "Close", "閉じる", 450, 183, 47, 30)];
+    expect([...titleBarChrome(help)].map((e) => e.automationId).sort()).toEqual(["Close", "Help", "TitleBar"]);
+  });
+
   it("a self-drawn caption (Chrome, WinUI) has no TitleBar element and is counted as before", () => {
     const chrome = [
       el(1, "Pane", "", "", 0, 0, 800, 40), el(1, "Pane", "", "", 0, 40, 800, 600), el(2, "Document", "", "", 0, 40, 800, 600),

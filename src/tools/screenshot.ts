@@ -160,7 +160,7 @@ export const screenshotSchema = {
     .default("auto")
     .describe(
       "OCR fallback behaviour when detail='text'. " +
-      "'auto' (default): fire Windows OCR if UIA returns 0 actionable elements OR hints.uiaSparse=true (UIA returned <5 elements besides the window's title bar, typical for Chrome and canvas apps). " +
+      "'auto' (default): fire Windows OCR if UIA returns 0 actionable elements OR hints.uiaSparse=true (UIA returned <5 elements, typical for Chrome, or nothing but the window's title bar, typical for canvas apps). " +
       "'always': always augment actionable[] with OCR words. " +
       "'never': disable OCR entirely."
     ),
@@ -830,8 +830,9 @@ export const screenshotHandler = async (args: {
 
         // Compute hints from raw UIA output
         const winui3 = WINUI3_CLASS_RE.test(raw?.windowClassName ?? "");
-        // The system title bar is not counted: a window whose content UIA cannot see still has it (Ruffle, #1086).
-        const uiaSparse = raw !== null && contentElementCount(raw) < 5;
+        // A read of nothing but the system title bar is sparse too: a window whose content UIA cannot see still has
+        // its caption (Ruffle, #1086).
+        const uiaSparse = raw !== null && (raw.elementCount < 5 || contentElementCount(raw) === 0);
         const cacheStateHints = buildCacheStateHints(targetHwnd, invalidation);
         const hints: {
           winui3: boolean;
