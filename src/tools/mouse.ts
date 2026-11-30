@@ -473,6 +473,11 @@ export const mouseClickSchema = {
     "Required unless 'text' is given."
   ),
   text: z.string().min(1).optional().describe(CLICK_TEXT_TEXT),
+  element: z.coerce.number().int().positive().optional().describe(
+    "With the captureId of a screenshot(detail:'som') reply: click that reply's element by its id (the number drawn " +
+    "on the image), at its centre in that capture, following the window if it moved since. The number names that one " +
+    "read, so a later read that changes the text does not change what it points at. Not with x/y or text."
+  ),
   nth: z.coerce.number().int().positive().optional().describe(
     "With text: which of several labels that read the same, 1-based in reading order (top to bottom, then left to right)."
   ),
@@ -720,11 +725,11 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
 }
 
 export const mouseClickHandler = async ({
-  x: xIn, y: yIn, text, nth, origin, scale, captureId, button, doubleClick, tripleClick, speed, homing, windowTitle: windowTitleIn, elementName, elementId,
+  x: xIn, y: yIn, text, nth, element, origin, scale, captureId, button, doubleClick, tripleClick, speed, homing, windowTitle: windowTitleIn, elementName, elementId,
   forceFocus: forceFocusArg, trackFocus, settleMs, verifyDelivery: verifyDeliveryArg, lensId, fixId, hwnd: hwndIn,
 }: {
   x?: number; y?: number;
-  text?: string; nth?: number;
+  text?: string; nth?: number; element?: number;
   origin?: { x: number; y: number };
   scale?: number;
   captureId?: string;
@@ -759,6 +764,9 @@ export const mouseClickHandler = async ({
     }
   } else if (nth !== undefined) {
     return failArgs("nth picks among labels found by text: pass text with it.", "mouse_click");
+  } else if (element !== undefined) {
+    if (captureId === undefined) return failArgs("element names a numbered element of a screenshot(detail:'som') capture: pass its captureId.", "mouse_click");
+    if (xIn !== undefined || yIn !== undefined) return failArgs("element gives the point itself: pass it without x/y.", "mouse_click");
   } else if (fixId === undefined && (xIn === undefined || yIn === undefined)) {
     return failArgs("x and y are required (or text, to click a label read on the window).", "mouse_click");
   }
@@ -801,6 +809,15 @@ export const mouseClickHandler = async ({
       ? openCaptureTarget("mouse_click", captureId, { origin, scale, hwnd, windowTitle, elementName, elementId })
       : undefined;
     if (fromCapture && "failure" in fromCapture) return fromCapture.failure;
+
+    // Public #1070: an element of a Set-of-Marks capture, by the number drawn on it.
+    if (element !== undefined && fromCapture) {
+      const marks = fromCapture.space.marks;
+      if (!marks) return failArgs(`element needs a screenshot(detail:'som') capture; ${fromCapture.space.captureId} has no numbered elements.`, "mouse_click");
+      const mark = marks.find((m) => m.id === element);
+      if (!mark) return failArgs(`no element ${element} in capture ${fromCapture.space.captureId} (its elements are ${marks.length > 0 ? `1-${Math.max(...marks.map((m) => m.id))}` : "none"}).`, "mouse_click");
+      x = mark.x; y = mark.y;
+    }
 
     // Resolve hwnd / @active to an effective window title (only when not using a fixId)
     const resolvedWin = !fixId && fromCapture?.pinned === undefined ? await resolveWindowTarget({ hwnd, windowTitle }) : null;
@@ -932,6 +949,7 @@ export const mouseClickHandler = async ({
     if (homing && fromCapture?.pinned !== undefined) await settleRestored(fromCapture.pinned);
     const captureReport = fromCapture ? captureCorrection(fromCapture, homing, { x, y }) : undefined;
     if (captureReport) { tx += captureReport.dx; ty += captureReport.dy; }
+    if (captureReport && element !== undefined) captureReport.report.element = element;
 
     // Step 3: Guard evaluation on FINAL coordinates (after conversion + homing).
     let perceptionEnv: import("../engine/perception/types.js").PostPerception | undefined;

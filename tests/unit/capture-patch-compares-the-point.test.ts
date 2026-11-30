@@ -95,6 +95,12 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("pixelsAtPoint", () => {
     expect(right.similarity).toBeGreaterThan(off.similarity + 0.1);
   });
 
+  it("a Set-of-Marks capture is not compared: its pixels carry the drawn marks (public #1070)", async () => {
+    const space = await captured(1);
+    live();
+    expect(await pixelsAtPoint({ ...space, marks: [{ id: 1, x: 75, y: 50 }] }, { x: 75, y: 50 }, { dx: 0, dy: 0 }, 1n)).toEqual({ unread: "annotated" });
+  });
+
   it("a patch that would fall outside the window is not read", async () => {
     const space = await captured(1);
     live();

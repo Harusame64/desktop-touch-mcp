@@ -33,6 +33,7 @@ export interface CaptureSpace {
   window?: NonNullable<CaptureGeometry["window"]>;
   cropSize?: CaptureGeometry["cropSize"];
   grayscale?: true;
+  marks?: CaptureGeometry["marks"];
 }
 
 /** The capture's space, or throws a code-prefixed error (`CaptureNotFound:` / `CaptureHasNoOrigin:`). */
@@ -57,7 +58,7 @@ export function loadCaptureSpace(ref: string): CaptureSpace {
     );
   }
   const scale = g.scale ?? 1;
-  return { captureId: entry.captureId, width: entry.width, height: entry.height, origin: g.origin, scale, ...(g.window && { window: g.window }), ...(g.cropSize && { cropSize: g.cropSize }), ...(g.grayscale && { grayscale: true as const }) };
+  return { captureId: entry.captureId, width: entry.width, height: entry.height, origin: g.origin, scale, ...(g.window && { window: g.window }), ...(g.cropSize && { cropSize: g.cropSize }), ...(g.grayscale && { grayscale: true as const }), ...(g.marks && { marks: g.marks }) };
 }
 
 /** Where an image pixel was on screen when the capture was taken; undefined when the pixel is outside the image. */

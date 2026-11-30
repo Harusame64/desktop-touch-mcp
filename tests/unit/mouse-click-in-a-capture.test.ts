@@ -181,6 +181,27 @@ beforeEach(() => {
   mockFg.mockReturnValue(null);
 });
 
+describe("mouse_click with a SoM capture's element (public #1070)", () => {
+  const som = () => capture({ origin: { x: 100, y: 200 }, scale: 1, marks: [{ id: 1, x: 35, y: 20 }, { id: 2, x: 35, y: 60 }] });
+
+  it("clicks the element's centre by its number", async () => {
+    const id = som();
+    const r = reply(await mouseClickHandler({ ...CLICK, captureId: id, element: 2 } as never));
+    expect(mockMove).toHaveBeenCalledWith(135, 260, 0);
+    expect(r.capture.element).toBe(2);
+    expect(r.capture.image).toEqual({ x: 35, y: 60 });
+  });
+
+  it("refuses an element the capture does not have, a capture without elements, and element without captureId or with x/y", async () => {
+    const id = som();
+    expect(reply(await mouseClickHandler({ ...CLICK, captureId: id, element: 9 } as never)).code).toBe("InvalidArgs");
+    expect(reply(await mouseClickHandler({ ...CLICK, captureId: capture(), element: 1 } as never)).code).toBe("InvalidArgs");
+    expect(reply(await mouseClickHandler({ ...CLICK, element: 1 } as never)).code).toBe("InvalidArgs");
+    expect(reply(await mouseClickHandler({ ...CLICK, captureId: id, element: 1, x: 1, y: 2 } as never)).code).toBe("InvalidArgs");
+    expect(mockClick).not.toHaveBeenCalled();
+  });
+});
+
 describe("mouse_click with a captureId", () => {
   it("places the image pixel from the capture's origin and scale", async () => {
     const id = capture();

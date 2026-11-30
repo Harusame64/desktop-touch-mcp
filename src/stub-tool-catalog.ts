@@ -1115,6 +1115,12 @@ export const STUB_TOOL_CATALOG: StubToolCatalogEntry[] = [
           "type": "string",
           "minLength": 1
         },
+        "element": {
+          "description": "With the captureId of a screenshot(detail:'som') reply: click that reply's element by its id (the number drawn on the image), at its centre in that capture, following the window if it moved since. The number names that one read, so a later read that changes the text does not change what it points at. Not with x/y or text.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
         "nth": {
           "description": "With text: which of several labels that read the same, 1-based in reading order (top to bottom, then left to right).",
           "type": "integer",

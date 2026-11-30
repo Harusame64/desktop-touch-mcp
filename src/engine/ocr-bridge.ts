@@ -795,6 +795,8 @@ export interface SomPipelineResult {
   }>;
   /** Upscale factor used during OCR preprocessing (for debugging). */
   preprocessScale: number;
+  /** Screen position of the SoM image's top-left pixel (the captured window's, or its ROI's), when read. */
+  origin?: { x: number; y: number };
   /** Full title of the resolved window. When hwnd is passed, reflects the window's current title rather than the windowTitle argument. */
   resolvedWindowTitle: string;
   /**
@@ -1154,5 +1156,5 @@ export async function runSomPipeline(
     region: { ...w.bbox },
     ...(w.rowAngle !== undefined && { rowAngle: w.rowAngle }),
   }));
-  return { somImage, elements, spans, preprocessScale: effectiveScale, resolvedWindowTitle, resolvedHwnd: resolvedHwndOf(targetHwnd) };
+  return { somImage, elements, spans, origin, preprocessScale: effectiveScale, resolvedWindowTitle, resolvedHwnd: resolvedHwndOf(targetHwnd) };
 }

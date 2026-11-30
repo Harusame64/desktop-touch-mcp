@@ -88,6 +88,33 @@ describe("screenshotHandler - detail='som' mode", () => {
     expect(result.content.some((c) => c.type === "image")).toBe(false);
   });
 
+  it("public #1070: saves the SoM image with its window and each element's centre, and gives its captureId", async () => {
+    mockResolveWindowTarget.mockResolvedValue({ title: "My App", hwnd: 12345n });
+    mockRunSomPipeline.mockResolvedValue({
+      elements: [
+        { id: 1, text: "Start", region: { x: 110, y: 210, width: 50, height: 20 }, clickAt: { x: 135, y: 220 } },
+        { id: 2, text: "Quit", region: { x: 110, y: 250, width: 50, height: 20 }, clickAt: { x: 135, y: 260 } },
+      ],
+      somImage: { base64: "fake-image", mimeType: "image/png" },
+      preprocessScale: 2,
+      resolvedWindowTitle: "My App",
+      resolvedHwnd: "12345",
+      origin: { x: 100, y: 200 },
+    });
+    const result = await screenshotHandler({
+      detail: "som", confirmImage: false, windowTitle: "My App", maxDimension: 768, dotByDot: false,
+      grayscale: false, webpQuality: 60, diffMode: false, ocrFallback: "auto", ocrLanguage: "ja",
+    });
+    const reply = JSON.parse(result.content[0].text);
+    expect(typeof reply.captureId).toBe("string");
+    const { readCaptureEntry } = await import("../../src/engine/screenshot-cache.js");
+    const g = readCaptureEntry(reply.captureId).geometry!;
+    expect(g.origin).toEqual({ x: 100, y: 200 });
+    expect(g.scale).toBe(1);
+    expect(g.window?.hwnd).toBe("12345");
+    expect(g.marks).toEqual([{ id: 1, x: 35, y: 20 }, { id: 2, x: 35, y: 60 }]);
+  });
+
   it("should successfully trigger SoM pipeline when confirmImage=true is passed", async () => {
     mockResolveWindowTarget.mockResolvedValue({ title: "My App", hwnd: 12345n });
     mockRunSomPipeline.mockResolvedValue({
