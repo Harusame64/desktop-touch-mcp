@@ -255,6 +255,8 @@ describe("mouse_click with a captureId", () => {
       windowResized: { from: { width: 800, height: 600 }, to: { width: 1000, height: 700 } },
       corrected: true,
     });
+    // win2 on #1089: Ruffle's stage scaled with the window and the click pressed nothing; ok:true alone read as a hit.
+    expect(r.hints.warnings.some((w: string) => w.startsWith("The window was resized since the capture"))).toBe(true);
   });
 
   it("does not add the title snapshot's offset on top of the capture's own", async () => {

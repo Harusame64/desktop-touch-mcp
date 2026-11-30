@@ -451,6 +451,15 @@ const CLICK_AT_POINT_TEXT =
 const AT_POINT_CHANGED =
   "The window's pixels at the point differ from the capture's (capture.atPoint): what was clicked may not be what the " +
   "capture showed there. Take a new screenshot before the next click.";
+/**
+ * Public #1070: the decision on internal #440 was to click a resized window anyway and say so. windowResized alone
+ * read as a clean hit: on win2's Ruffle run the stage scaled with the window and both clicks after a resize pressed
+ * nothing, with ok:true (#1089).
+ */
+const CAPTURE_WINDOW_RESIZED =
+  "The window was resized since the capture: its contents may have scaled or reflowed, and the point was kept at its " +
+  "offset from the window's corner, so it may not be on what the capture showed there. Take a new screenshot to be sure.";
+
 /** Public #1070: a Set-of-Marks capture is not compared with the window now (its image carries the marks). */
 const AT_POINT_ANNOTATED =
   "The point was not compared with the window now: a Set-of-Marks image carries the drawn marks. If the window's " +
@@ -1058,6 +1067,7 @@ export const mouseClickHandler = async ({
     const warnings: string[] = [...(resolvedWin?.warnings ?? []), ...(fromCapture?.warnings ?? []), ...textWarnings];
     if (atPoint && "changed" in atPoint && atPoint.changed) warnings.push(AT_POINT_CHANGED);
     if (atPoint && "unread" in atPoint && atPoint.unread === "annotated") warnings.push(AT_POINT_ANNOTATED);
+    if (captureReport?.report.windowResized) warnings.push(CAPTURE_WINDOW_RESIZED);
 
     // Issue #202: ForceFocusRefused early-return moved up to the homing block
     // (above) so the click never fires when foreground transfer was refused.
