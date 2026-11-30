@@ -98,7 +98,7 @@ vi.mock(import("../../src/engine/ocr-bridge.js"), async (importOriginal) => {
 });
 
 import { mouseClickHandler } from "../../src/tools/mouse.js";
-import { matchText, foldLabel, foldConfusable } from "../../src/tools/_click-text.js";
+import { matchText, foldLabel, foldConfusable, labelsOf } from "../../src/tools/_click-text.js";
 import * as cursor from "../../src/engine/cursor.js";
 import * as nutjs from "../../src/engine/nutjs.js";
 import * as win32 from "../../src/engine/win32.js";
@@ -183,6 +183,23 @@ describe("matchText: a whole label, folded the same on both sides", () => {
   });
 });
 
+describe("labelsOf: the element pass joins neighbours, so the spans are matched too (/code-review on #1087)", () => {
+  it("[OK] [Cancel] joined as one element are each found by their own span; a span that is an element is listed once", () => {
+    const som = {
+      elements: [label("OK Cancel", 335, 400), label("Quit", 300, 500)],
+      spans: [
+        { text: "OK", clickAt: { x: 300, y: 400 }, region: { x: 285, y: 390, width: 30, height: 20 } },
+        { text: "Cancel", clickAt: { x: 370, y: 400 }, region: { x: 345, y: 390, width: 50, height: 20 } },
+        { text: "Quit", clickAt: { x: 300, y: 500 }, region: { x: 280, y: 490, width: 40, height: 20 } },
+      ],
+    };
+    const labels = labelsOf(som);
+    expect(labels.map((l) => l.text)).toEqual(["OK Cancel", "OK", "Cancel", "Quit"]);
+    const ok = matchText(labels, "OK");
+    expect(ok.kind === "one" && ok.target.clickAt).toEqual({ x: 300, y: 400 });
+  });
+});
+
 describe("mouse_click({windowTitle, text})", () => {
   it("reads the window now and clicks the label's point", async () => {
     const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: "Option 1" }));
@@ -232,6 +249,11 @@ describe("mouse_click({windowTitle, text})", () => {
     const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: "Begin" }));
     expect(r.context.read).toHaveLength(50);
     expect(r.context.readCut).toBe("10 more not listed");
+    // The near list says so too.
+    mockSom.mockResolvedValue({ somImage: null, elements: Array.from({ length: 55 }, (_, i) => label("Mall", 10, i * 10)), preprocessScale: 2, resolvedWindowTitle: "Ruffle" });
+    const near = reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: "Mail" }));
+    expect(near.context.near).toHaveLength(50);
+    expect(near.context.nearCut).toBe("5 more not listed");
   });
 
   it("says elementName was not used", async () => {
@@ -239,8 +261,9 @@ describe("mouse_click({windowTitle, text})", () => {
     expect(r.hints.warnings.some((w: string) => w.startsWith("elementName / elementId were not used"))).toBe(true);
   });
 
-  it("refuses text without homing, and text with no letter or digit, before reading", async () => {
+  it("refuses text without homing, with scale, and text with no letter or digit, before reading", async () => {
     expect(reply(await mouseClickHandler({ ...CLICK, homing: false, windowTitle: "Ruffle", text: "Start" })).code).toBe("InvalidArgs");
+    expect(reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: "Start", scale: 0.5 })).code).toBe("InvalidArgs");
     expect(reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: " - " })).code).toBe("InvalidArgs");
     expect(mockSom).not.toHaveBeenCalled();
   });

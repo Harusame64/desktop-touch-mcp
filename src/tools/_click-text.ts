@@ -8,7 +8,7 @@
  * "STRRT", or one equal only through the OCR's o/0 and l/1/i, is not clicked; the reply lists what was read (and
  * what is near), and the caller can ask for that text (the user's decision on #440: a fuzzy match is never clicked).
  */
-import { runSomPipeline, detectOcrLanguage, type SomElement } from "../engine/ocr-bridge.js";
+import { runSomPipeline, detectOcrLanguage, type SomElement, type SomPipelineResult } from "../engine/ocr-bridge.js";
 
 /** One label read on the window: its text, where it would be clicked, and its rect (screen pixels). */
 export interface TextCandidate {
@@ -77,8 +77,23 @@ export function matchText(elements: SomElement[], text: string, nth?: number): T
   return { kind: "one", target: matches[0]!, nth: 1, of: 1 };
 }
 
+/**
+ * The labels to match: the SoM elements, and the word spans the element pass joined (it joins neighbours up to
+ * 35 px apart, so [OK] [Cancel] come back as one element "OK Cancel"). A span that is an element already is not
+ * listed twice. Reading order: top to bottom, then left to right.
+ */
+export function labelsOf(som: Pick<SomPipelineResult, "elements" | "spans">): SomElement[] {
+  const out: SomElement[] = [...som.elements];
+  const same = (a: { text: string; clickAt: { x: number; y: number } }, b: typeof a) =>
+    a.text === b.text && Math.abs(a.clickAt.x - b.clickAt.x) <= 2 && Math.abs(a.clickAt.y - b.clickAt.y) <= 2;
+  for (const sp of som.spans ?? []) {
+    if (!out.some((el) => same(el, sp))) out.push({ id: 0, text: sp.text, clickAt: sp.clickAt, region: sp.region });
+  }
+  return out.sort((a, b) => (a.region.y - b.region.y) || (a.region.x - b.region.x));
+}
+
 /** Read `hwnd`'s window now and find `text` on it. */
 export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: string, nth?: number): Promise<TextTarget> {
   const som = await runSomPipeline(windowTitle, hwnd, detectOcrLanguage());
-  return matchText(som.elements, text, nth);
+  return matchText(labelsOf(som), text, nth);
 }

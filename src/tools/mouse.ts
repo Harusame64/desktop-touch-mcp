@@ -455,7 +455,7 @@ const AT_POINT_CHANGED =
 export const CLICK_TEXT_TEXT =
   "Click the label with this text, read now on the window (windowTitle or hwnd is required) by OCR: for windows UI " +
   "Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole " +
-  "label must match, ignoring width, case, spaces and dashes: 'Start' does not match 'Press Start to begin'. Nothing " +
+  "label must match, ignoring width, case and spaces, with every kind of dash taken as '-': 'Start' does not match 'Press Start to begin'. Nothing " +
   "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: text " +
   "and clickAt; context.near: labels equal but for the OCR's o/0, l/1/i); call again with one of those texts. When several match, nothing is clicked " +
   "and context.matches lists them; pass nth. Not with x/y, captureId, origin or fixId.";
@@ -696,19 +696,20 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
   });
   if (found.kind === "none") {
     const read = listed(found.read);
+    const near = listed(found.near);
     return failWith(
       new Error(`TextNotFound: no label on ${where} reads ${JSON.stringify(text)} as a whole (${found.read.length} label(s) read${found.near.length > 0 ? `; ${found.near.length} near, in context.near` : ""}). Nothing was clicked.`),
       "mouse_click",
       {
         text, hwnd: String(win.hwnd), read: read.list, ...(read.cut && { readCut: read.cut }),
-        ...(found.near.length > 0 && { near: found.near.slice(0, TEXT_LIST_CAP).map(brief) }),
+        ...(near.list.length > 0 && { near: near.list }), ...(near.cut && { nearCut: near.cut }),
       },
     );
   }
   if (found.kind === "nth_out_of_range") {
     return failCode("InvalidArgs",
       `mouse_click: Nothing was clicked: nth ${found.nth} of ${found.matches.length} label(s) reading ${JSON.stringify(text)} on ${where}.`,
-      { context: { text, nth: found.nth, matches: found.matches.slice(0, TEXT_LIST_CAP).map(brief) } });
+      { context: { text, nth: found.nth, matches: listed(found.matches).list, ...(listed(found.matches).cut && { matchesCut: listed(found.matches).cut }) } });
   }
   const matches = listed(found.matches);
   return failWith(
@@ -742,8 +743,8 @@ export const mouseClickHandler = async ({
   let x = xIn ?? Number.NaN, y = yIn ?? Number.NaN, windowTitle = windowTitleIn;
   const hwnd = hwndIn;
   if (text !== undefined) {
-    if (xIn !== undefined || yIn !== undefined || captureId !== undefined || origin !== undefined || fixId !== undefined) {
-      return failArgs("text finds the point itself: pass it without x/y, captureId, origin or fixId.", "mouse_click");
+    if (xIn !== undefined || yIn !== undefined || captureId !== undefined || origin !== undefined || scale !== undefined || fixId !== undefined) {
+      return failArgs("text finds the point itself: pass it without x/y, captureId, origin, scale or fixId.", "mouse_click");
     }
     if (windowTitle === undefined && hwnd === undefined) {
       return failArgs("text is read on a window: pass windowTitle or hwnd with it.", "mouse_click");
@@ -816,6 +817,14 @@ export const mouseClickHandler = async ({
       // Forward (and restored) before it is read: a minimized window reads blank, and a restore can move it.
       const early = await applyHoming(0, 0, win.title, undefined, undefined, force, win.hwnd, { focusOnly: true });
       if (early.offDesktop) return offDesktopFailure("mouse_click", early.offDesktop, { lensId });
+      // Not brought forward: refused now, before an OCR read of a window that could not take the click.
+      if (early.notes.includes("ForceFocusRefused")) {
+        return failWith(new Error("ForegroundRestricted"), "mouse_click", {
+          windowTitle: win.title,
+          hint: "Win11 refused to bring the window forward; its labels were not read and nothing was clicked",
+          attemptedForce: !!force, autoEscalated: !force,
+        });
+      }
       await settleRestored(win.hwnd);
       if (getWindowRenderState(win.hwnd)?.minimized === true) {
         return failWith(`WindowMinimized: "${win.title}" stayed minimized, so its labels could not be read. Nothing was clicked.`, "mouse_click");
@@ -2459,7 +2468,7 @@ export const getCursorPositionHandler = async (): Promise<ToolResult> => {
  * registration handler pattern, strip risk prevention).
  */
 export const mouseClickRegistrationHandler = makeCommitWrapper(
-  withRichNarration("mouse_click", mouseClickHandler, { windowTitleKey: "windowTitle", captureRetargets: true }) as (args: Record<string, unknown>) => Promise<ToolResult>,
+  withRichNarration("mouse_click", mouseClickHandler, { windowTitleKey: "windowTitle", captureRetargets: true, textRetargets: true }) as (args: Record<string, unknown>) => Promise<ToolResult>,
   "mouse_click",
   {
     // leaseValidator omitted = lease-less commit variant

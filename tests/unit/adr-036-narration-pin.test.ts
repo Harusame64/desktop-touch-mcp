@@ -732,6 +732,14 @@ describe("ADR-036 — rich narration does not describe a window it cannot addres
     expect(innerHandler).toHaveBeenCalled();
   });
 
+  it("public #1068 / #1070: withholds under a text on mouse_click, whose window is found as the OCR finds it", async () => {
+    windows = [{ hwnd: 0x2222n, title: "Ledger" }];
+    const byText = withRichNarration("mouse_click", innerHandler as never, { windowTitleKey: "windowTitle", textRetargets: true });
+    const r = await byText({ windowTitle: "Ledger", text: "Start", narrate: "rich" } as never);
+    expect(richOf(r).diffDegraded).toBe("text_target_unknown");
+    expect(mockGetUiElements).not.toHaveBeenCalled();
+  });
+
   it("public #1070: a tool that does not retarget by capture narrates as before when given a captureId", async () => {
     windows = [{ hwnd: 0x2222n, title: "Ledger" }];
     const r = await narrated({ windowTitle: "Ledger", captureId: "abc-0123456789abcdef", name: "OK", narrate: "rich" } as never);

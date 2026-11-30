@@ -59,7 +59,7 @@ export const narrateParam = z
     "stored fix names a window this cannot see (\"fix_target_unknown\") — browser tools " +
     "keep their diff on a fixId retry, because theirs is a tab diff and does not depend " +
     "on a window title. On mouse_click and mouse_drag a captureId withholds it too " +
-    "(\"capture_target_unknown\"). mouse_click and mouse_drag accept an hwnd and still take their " +
+    "(\"capture_target_unknown\"), and on mouse_click a text (\"text_target_unknown\"). mouse_click and mouse_drag accept an hwnd and still take their " +
     "snapshots by windowTitle, so nothing else is withheld for them: verify those with " +
     "a screenshot. A window too large to read whole is withheld too (\"tree_truncated\"). " +
     "The action itself is unaffected in every case; only the diff is. " +
@@ -224,6 +224,12 @@ export interface RichNarrationOptions {
 
   /** Public #1070 — the tool takes `captureId`, which retargets it to the capture's window (`mouse_click` / `mouse_drag`). */
   captureRetargets?: boolean;
+  /**
+   * Public #1068 / #1070: with `text`, mouse_click finds its window the way the OCR does (any window whose title contains
+   * the text, owned ones too) and clicks a label read there; a diff taken by the title argument could describe
+   * another window (/code-review on #1087).
+   */
+  textRetargets?: boolean;
 
   /**
    * When true, `narrate:"rich"` is silently ignored for non-state-transitioning
@@ -408,6 +414,11 @@ export function withRichNarration<T extends Record<string, unknown>>(
     if (options.windowTitleKey && options.captureRetargets && Boolean(args["captureId"])) {
       const result = await wrappedWithPost(args);
       spliceRich(result, degradedRichBlock("capture_target_unknown"));
+      return result;
+    }
+    if (options.windowTitleKey && options.textRetargets && Boolean(args["text"])) {
+      const result = await wrappedWithPost(args);
+      spliceRich(result, degradedRichBlock("text_target_unknown"));
       return result;
     }
 
