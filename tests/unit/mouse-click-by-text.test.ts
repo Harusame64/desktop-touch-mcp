@@ -198,6 +198,29 @@ describe("labelsOf: the element pass joins neighbours, so the spans are matched 
     const ok = matchText(labels, "OK");
     expect(ok.kind === "one" && ok.target.clickAt).toEqual({ x: 300, y: 400 });
   });
+
+  it("words of one label stay together even with wide gaps: \"Start\" in \"Press Start to begin\" is not offered (codex on #1087)", () => {
+    // 20 px high words, 20 px apart: one stage-1 span each, one element.
+    const word = (text: string, x: number, width: number) => ({ text, clickAt: { x: x + width / 2, y: 410 }, region: { x, y: 400, width, height: 20 } });
+    const som = {
+      elements: [{ id: 1, text: "Press Start to begin", clickAt: { x: 240, y: 410 }, region: { x: 100, y: 400, width: 280, height: 20 }, confidence: 0.9 }],
+      spans: [word("Press", 100, 60), word("Start", 180, 50), word("to", 250, 20), word("begin", 290, 90)],
+    };
+    expect(labelsOf(som).map((l) => l.text)).toEqual(["Press Start to begin"]);
+    expect(matchText(labelsOf(som), "Start").kind).toBe("none");
+  });
+
+  it("spans on different rows of one element are separate labels", () => {
+    const som = {
+      elements: [{ id: 1, text: "Save Load", clickAt: { x: 130, y: 430 }, region: { x: 100, y: 400, width: 60, height: 60 }, confidence: 0.9 }],
+      spans: [
+        { text: "Save", clickAt: { x: 130, y: 410 }, region: { x: 100, y: 400, width: 60, height: 20 } },
+        { text: "Load", clickAt: { x: 130, y: 450 }, region: { x: 100, y: 440, width: 60, height: 20 } },
+      ],
+    };
+    const load = matchText(labelsOf(som), "Load");
+    expect(load.kind === "one" && load.target.clickAt).toEqual({ x: 130, y: 450 });
+  });
 });
 
 describe("mouse_click({windowTitle, text})", () => {

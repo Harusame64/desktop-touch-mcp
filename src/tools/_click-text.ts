@@ -78,16 +78,50 @@ export function matchText(elements: SomElement[], text: string, nth?: number): T
 }
 
 /**
- * The labels to match: the SoM elements, and the word spans the element pass joined (it joins neighbours up to
- * 35 px apart, so [OK] [Cancel] come back as one element "OK Cancel"). A span that is an element already is not
- * listed twice. Reading order: top to bottom, then left to right.
+ * Spans farther apart than this many line heights are separate controls ([OK]  [Cancel]: ~50 px apart at 12 px); words
+ * of one label are a space apart (~0.3 of a line). A span closer than this to another in its element is a word of a
+ * longer label and is not offered on its own, so "Start" in "Press Start to begin" stays unmatched even when the OCR
+ * left wide gaps between its words (codex on #1087).
+ */
+const SEPARATE_CONTROL_GAP = 1.5;
+
+type Span = NonNullable<SomPipelineResult["spans"]>[number];
+
+/** Whether `sp` stands apart from every other span on its row inside the same element. */
+function standsApart(sp: Span, all: Span[], element: SomElement): boolean {
+  const inside = (r: Span["region"]) => {
+    const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+    const e = element.region;
+    return cx >= e.x && cx <= e.x + e.width && cy >= e.y && cy <= e.y + e.height;
+  };
+  for (const o of all) {
+    if (o === sp || !inside(o.region)) continue;
+    const h = (sp.region.height + o.region.height) / 2;
+    if (Math.abs(o.clickAt.y - sp.clickAt.y) >= h * 0.6) continue; // another row
+    const gap = Math.max(o.region.x - (sp.region.x + sp.region.width), sp.region.x - (o.region.x + o.region.width));
+    if (gap < h * SEPARATE_CONTROL_GAP) return false;
+  }
+  return true;
+}
+
+/**
+ * The labels to match: the SoM elements, and the word spans the element pass joined when they stand apart like
+ * separate controls (it joins neighbours up to 35 px apart, so [OK] [Cancel] come back as one element "OK Cancel").
+ * A span that is an element already is not listed twice. Reading order: top to bottom, then left to right.
  */
 export function labelsOf(som: Pick<SomPipelineResult, "elements" | "spans">): SomElement[] {
   const out: SomElement[] = [...som.elements];
+  const spans = som.spans ?? [];
   const same = (a: { text: string; clickAt: { x: number; y: number } }, b: typeof a) =>
     a.text === b.text && Math.abs(a.clickAt.x - b.clickAt.x) <= 2 && Math.abs(a.clickAt.y - b.clickAt.y) <= 2;
-  for (const sp of som.spans ?? []) {
-    if (!out.some((el) => same(el, sp))) out.push({ id: 0, text: sp.text, clickAt: sp.clickAt, region: sp.region });
+  for (const sp of spans) {
+    if (out.some((el) => same(el, sp))) continue;
+    const owner = som.elements.find((el) => {
+      const cx = sp.clickAt.x, cy = sp.clickAt.y, e = el.region;
+      return cx >= e.x && cx <= e.x + e.width && cy >= e.y && cy <= e.y + e.height;
+    });
+    if (owner && !standsApart(sp, spans, owner)) continue;
+    out.push({ id: 0, text: sp.text, clickAt: sp.clickAt, region: sp.region, confidence: owner?.confidence ?? 0.7 });
   }
   return out.sort((a, b) => (a.region.y - b.region.y) || (a.region.x - b.region.x));
 }
