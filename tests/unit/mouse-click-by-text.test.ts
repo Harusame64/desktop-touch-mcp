@@ -256,6 +256,14 @@ describe("mouse_click({windowTitle, text})", () => {
     expect(near.context.nearCut).toBe("5 more not listed");
   });
 
+  it("says when the label read differs from the text by case or width (win2: START clicked the label read Start)", async () => {
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: "START" }));
+    expect(r.clickedText.read).toBe("Start");
+    expect(r.hints.warnings.some((w: string) => w.includes('matched the label read "Start"'))).toBe(true);
+    const same = reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: "Start" }));
+    expect(same.hints?.warnings ?? []).toEqual([]);
+  });
+
   it("says elementName was not used", async () => {
     const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: "Quit", elementName: "Quit" }));
     expect(r.hints.warnings.some((w: string) => w.startsWith("elementName / elementId were not used"))).toBe(true);
