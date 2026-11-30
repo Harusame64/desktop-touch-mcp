@@ -441,7 +441,14 @@ const CAPTURE_ID_TEXT =
   "on screen from the capture's saved origin and scale, in the window it was taken of; if that window has moved or " +
   "resized since, homing carries the point with the window's corner, and the reply's capture field gives the offset " +
   "(windowMoved) and the new size (windowResized). Needs a capture whose reply gives an origin (dotByDot).";
-const captureIdParam = z.string().min(1).optional().describe(CAPTURE_ID_TEXT + " Not with origin or scale.");
+const CLICK_AT_POINT_TEXT =
+  " Just before a click, the window's pixels around the point are compared with the capture's: capture.atPoint " +
+  "{changed, similarity} says whether they differ (contents scrolled or replaced since), and the click is made " +
+  "either way. Not read with verifyDelivery:false or for a capture of a whole display.";
+const AT_POINT_CHANGED =
+  "The window's pixels at the point differ from the capture's (capture.atPoint): what was clicked may not be what the " +
+  "capture showed there. Take a new screenshot before the next click.";
+const captureIdParam = z.string().min(1).optional().describe(CAPTURE_ID_TEXT + CLICK_AT_POINT_TEXT + " Not with origin or scale.");
 const dragCaptureIdParam = z.string().min(1).optional().describe(CAPTURE_ID_TEXT + " Both ends are pixels of that image.");
 
 export const mouseClickSchema = {
@@ -843,11 +850,12 @@ export const mouseClickHandler = async ({
       perceptionEnv = ag.summary;
     }
 
-    // Plan item 3 of #1070: is what is under the point now what the capture showed there? Read before the cursor
-    // moves, so a hover the move itself causes is not counted.
-    if (captureReport && fromCapture?.pinned !== undefined && verifyDelivery) {
-      captureReport.report.pixelsAtPoint = await pixelsAtPoint(fromCapture.space, { x, y }, { x: tx, y: ty }, fromCapture.pinned);
-    }
+    // Public #1070: is what is under the point now what the capture showed there? Read before the cursor moves, so
+    // a hover the move itself causes is not counted. Reported, not refused (the caller knows which change matters).
+    const atPoint = captureReport && fromCapture?.pinned !== undefined && verifyDelivery
+      ? await pixelsAtPoint(fromCapture.space, { x, y }, { x: tx, y: ty }, fromCapture.pinned)
+      : undefined;
+    if (captureReport && atPoint) captureReport.report.atPoint = atPoint;
 
     // Move cursor to (tx, ty) BEFORE the pre-click snapshot so that
     // `pre.elementAtPoint` reflects the actual click target — without this,
@@ -908,6 +916,7 @@ export const mouseClickHandler = async ({
     // Detect focus loss after the click
     let focusLost = undefined;
     const warnings: string[] = [...(resolvedWin?.warnings ?? []), ...(fromCapture?.warnings ?? [])];
+    if (atPoint && "changed" in atPoint && atPoint.changed) warnings.push(AT_POINT_CHANGED);
 
     // Issue #202: ForceFocusRefused early-return moved up to the homing block
     // (above) so the click never fires when foreground transfer was refused.

@@ -91,6 +91,8 @@ vi.mock("../../src/tools/_mouse-verify.js", () => ({
   classifyDelivery: vi.fn(() => "unverifiable"),
 }));
 
+vi.mock("../../src/tools/_capture-patch.js", () => ({ pixelsAtPoint: vi.fn() }));
+
 vi.mock("../../src/tools/_resolve-window.js", () => ({
   resolveWindowTarget: vi.fn(async ({ windowTitle }: { windowTitle?: string }) => ({ title: windowTitle, warnings: [] })),
 }));
@@ -107,6 +109,7 @@ import * as nutjs from "../../src/engine/nutjs.js";
 import * as cache from "../../src/engine/window-cache.js";
 import * as sensors from "../../src/engine/perception/sensors-win32.js";
 import * as uia from "../../src/engine/uia-bridge.js";
+import * as patch from "../../src/tools/_capture-patch.js";
 
 const mockMove = vi.mocked(cursor.moveCursorTo);
 const mockClick = vi.mocked(nutjs.mouse.click);
@@ -542,5 +545,65 @@ describe("a screenshot saves its geometry with the capture", () => {
     });
     const block = res.content.find((b) => b.type === "text" && (b as { text: string }).text.startsWith('{"capture"')) as { text: string };
     expect(readCaptureEntry(JSON.parse(block.text).capture.captureId).geometry).toEqual({ origin: null, scale: null });
+  });
+});
+
+describe("#1070: the reply says whether the pixels at the point changed since the capture", () => {
+  const mockPatch = vi.mocked(patch.pixelsAtPoint);
+  const VERIFY = { ...CLICK, verifyDelivery: true };
+
+  it("changed: clicks anyway, reports it, and warns", async () => {
+    const id = capture();
+    mockPatch.mockResolvedValueOnce({ changed: true, similarity: 0.54 });
+    const r = reply(await mouseClickHandler({ ...VERIFY, captureId: id, x: 40, y: 60 }));
+    expect(mockClick).toHaveBeenCalledTimes(1);
+    expect(mockPatch).toHaveBeenCalledWith(expect.objectContaining({ captureId: id }), { x: 40, y: 60 }, { x: 190, y: 350 }, HWND);
+    // Read before the cursor moves onto the point.
+    expect(mockPatch.mock.invocationCallOrder[0]!).toBeLessThan(mockMove.mock.invocationCallOrder[0]!);
+    expect(r.capture.atPoint).toEqual({ changed: true, similarity: 0.54 });
+    expect(r.hints.warnings.join(" ")).toContain("differ from the capture's (capture.atPoint)");
+  });
+
+  it("unchanged: reported, no warning", async () => {
+    const id = capture();
+    mockPatch.mockResolvedValueOnce({ changed: false, similarity: 0.99 });
+    const r = reply(await mouseClickHandler({ ...VERIFY, captureId: id, x: 40, y: 60 }));
+    expect(r.capture.atPoint).toEqual({ changed: false, similarity: 0.99 });
+    expect(r.hints?.warnings ?? []).toEqual([]);
+  });
+
+  it("unread: reported as unread, no warning", async () => {
+    const id = capture();
+    mockPatch.mockResolvedValueOnce({ unread: "window_capture_failed" });
+    const r = reply(await mouseClickHandler({ ...VERIFY, captureId: id, x: 40, y: 60 }));
+    expect(r.capture.atPoint).toEqual({ unread: "window_capture_failed" });
+    expect(r.hints?.warnings ?? []).toEqual([]);
+  });
+
+  it("the point follows a moved window: the live point is the corrected one", async () => {
+    const id = capture();
+    mockRect.mockReturnValue({ ...AT_CAPTURE, x: 130, y: 190 });
+    mockPatch.mockResolvedValueOnce({ changed: false, similarity: 0.99 });
+    await mouseClickHandler({ ...VERIFY, captureId: id, x: 40, y: 60 });
+    expect(mockPatch).toHaveBeenCalledWith(expect.anything(), { x: 40, y: 60 }, { x: 220, y: 340 }, HWND);
+  });
+
+  it("not read with verifyDelivery:false", async () => {
+    const id = capture();
+    const r = reply(await mouseClickHandler({ ...CLICK, captureId: id, x: 40, y: 60 }));
+    expect(mockPatch).not.toHaveBeenCalled();
+    expect(r.capture).not.toHaveProperty("atPoint");
+  });
+
+  it("not read for a display capture", async () => {
+    const id = capture({ origin: { x: 0, y: 0 }, scale: 1, window: undefined });
+    const r = reply(await mouseClickHandler({ ...VERIFY, captureId: id, x: 40, y: 60 }));
+    expect(mockPatch).not.toHaveBeenCalled();
+    expect(r.capture).not.toHaveProperty("atPoint");
+  });
+
+  it("a plain screen click does not read it", async () => {
+    await mouseClickHandler({ ...VERIFY, x: 190, y: 350 });
+    expect(mockPatch).not.toHaveBeenCalled();
   });
 });

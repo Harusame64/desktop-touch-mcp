@@ -1,5 +1,5 @@
 /**
- * Plan item 3 of public #1070 (spike) — the stored image's patch around the clicked pixel is compared with the
+ * Public #1070 — the stored image's patch around the clicked pixel is compared with the
  * window's pixels where the click lands. Real sharp and the real SSIM kernel; the window's frame is mocked.
  */
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
@@ -14,7 +14,7 @@ vi.mock(import("../../src/engine/win32.js"), async (importOriginal) => ({
   getWindowRectByHwnd: vi.fn(),
 }));
 
-import { pixelsAtPoint } from "../../src/tools/_capture-patch.js";
+import { pixelsAtPoint, CHANGED_BELOW } from "../../src/tools/_capture-patch.js";
 import { persistCapture, _resetCacheRootForTest } from "../../src/engine/screenshot-cache.js";
 import { nativeEngine } from "../../src/engine/native-engine.js";
 import * as lb from "../../src/engine/layer-buffer.js";
@@ -65,34 +65,25 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("pixelsAtPoint", () => {
     const space = await captured(scale);
     live();
     const ix = 150 * scale, iy = 100 * scale;
-    const r = await pixelsAtPoint(space, { x: ix, y: iy }, { x: 100 + 150, y: 200 + 100 }, 1n);
-    expect(r).toMatchObject({ patch: expect.anything() });
-    expect((r as { meanSsim: number }).meanSsim).toBeGreaterThan(0.99);
+    const r = await pixelsAtPoint(space, { x: ix, y: iy }, { x: 100 + 150, y: 200 + 100 }, 1n) as { changed: boolean; similarity: number };
+    expect(r.changed).toBe(false);
+    expect(r.similarity).toBeGreaterThan(0.99);
   });
 
-  it("through WebP at the server's default quality, SSIM drops on fine patterns and the coarse difference stays small", async () => {
-    const space = await captured(0.5, 60);
-    live();
-    const same = await pixelsAtPoint(space, { x: 75, y: 50 }, { x: 250, y: 300 }, 1n) as { meanSsim: number; coarseDiff: number };
+  it.each([1, 0.5])("changed contents score low and read as changed (scale %s)", async (scale) => {
+    const space = await captured(scale);
     live(1);
-    const changed = await pixelsAtPoint(space, { x: 75, y: 50 }, { x: 250, y: 300 }, 1n) as { coarseDiff: number };
-    expect(same.coarseDiff).toBeLessThan(10);
-    expect(changed.coarseDiff).toBeGreaterThan(same.coarseDiff * 3);
-  });
-
-  it("changed contents score low", async () => {
-    const space = await captured(1);
-    live(1);
-    const r = await pixelsAtPoint(space, { x: 150, y: 100 }, { x: 250, y: 300 }, 1n);
-    expect((r as { meanSsim: number }).meanSsim).toBeLessThan(0.6);
+    const r = await pixelsAtPoint(space, { x: 150 * scale, y: 100 * scale }, { x: 250, y: 300 }, 1n) as { changed: boolean; similarity: number };
+    expect(r.changed).toBe(true);
+    expect(r.similarity).toBeLessThan(CHANGED_BELOW);
   });
 
   it("a point off by 8 pixels scores lower than the right one (the mapping is what is measured)", async () => {
     const space = await captured(0.5);
     live();
-    const right = await pixelsAtPoint(space, { x: 75, y: 50 }, { x: 250, y: 300 }, 1n) as { meanSsim: number };
-    const off = await pixelsAtPoint(space, { x: 75, y: 50 }, { x: 258, y: 300 }, 1n) as { meanSsim: number };
-    expect(right.meanSsim).toBeGreaterThan(off.meanSsim + 0.1);
+    const right = await pixelsAtPoint(space, { x: 75, y: 50 }, { x: 250, y: 300 }, 1n) as { similarity: number };
+    const off = await pixelsAtPoint(space, { x: 75, y: 50 }, { x: 258, y: 300 }, 1n) as { similarity: number };
+    expect(right.similarity).toBeGreaterThan(off.similarity + 0.1);
   });
 
   it("a patch that would fall outside the window is not read", async () => {
