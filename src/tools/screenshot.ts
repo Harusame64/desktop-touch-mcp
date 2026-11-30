@@ -126,7 +126,7 @@ export const screenshotSchema = {
       "  'meta'  — window title + screen region only (~20 tok/window, cheapest)\n" +
       "  'text'  — UIA element tree as JSON with text values (~100-300 tok/window, no image)\n" +
       "  'image' — actual screenshot pixels. Returns a cheap by-ref resource_link by default (no inline base64); pass confirmImage=true to ALSO embed the inline image.\n" +
-      "  'som'   — Set-of-Marks elements + annotated image (bypasses UIA entirely). Returns the OCR elements[] plus a cheap by-ref resource_link by default (no inline base64); pass confirmImage=true to ALSO embed the annotated bitmap.\n" +
+      "  'som'   — Set-of-Marks elements + annotated image (bypasses UIA entirely). Returns the OCR elements[] plus a cheap by-ref resource_link by default (no inline base64); pass confirmImage=true to ALSO embed the annotated bitmap. Its captureId lets mouse_click({captureId, element}) click an element by its number, following the window if it moved.\n" +
       "  'ocr'   — Windows OCR words with screen-pixel clickAt coords (Phase 4: absorbs former screenshot_ocr). " +
       "Use when UIA returns no actionable elements (WinUI3 custom-drawn UIs, game overlays, PDF viewers). " +
       "Note: detail='text' auto-falls back to OCR via ocrFallback='auto'; choose detail='ocr' only when forcing OCR unconditionally."
@@ -538,7 +538,9 @@ export const screenshotHandler = async (args: {
         const dims = pngDimensions(somResult.somImage.base64) ?? { width: 0, height: 0 };
         const origin = somResult.origin;
         const hwndStr = somResult.resolvedHwnd;
-        const rect = hwndStr !== undefined ? getWindowRectByHwnd(BigInt(hwndStr)) : null;
+        // The rect read with the origin, before the OCR: one read after it would make a window that moved during the
+        // read look as if it had not (/code-review on #1089).
+        const rect = somResult.windowRect ?? null;
         const ident = hwndStr !== undefined ? windowIdentityFor(hwndStr) : null;
         const geometry = origin ? {
           origin,

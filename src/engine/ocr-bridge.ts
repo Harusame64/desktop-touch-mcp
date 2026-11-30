@@ -795,8 +795,13 @@ export interface SomPipelineResult {
   }>;
   /** Upscale factor used during OCR preprocessing (for debugging). */
   preprocessScale: number;
-  /** Screen position of the SoM image's top-left pixel (the captured window's, or its ROI's), when read. */
+  /**
+   * Screen position of the SoM image's top-left pixel (the captured window's, or its ROI's), and the window's rect read
+   * at the same moment, before the capture and the OCR. Absent when the window could not be placed (its elements are
+   * then image-local).
+   */
   origin?: { x: number; y: number };
+  windowRect?: { x: number; y: number; width: number; height: number };
   /** Full title of the resolved window. When hwnd is passed, reflects the window's current title rather than the windowTitle argument. */
   resolvedWindowTitle: string;
   /**
@@ -938,6 +943,8 @@ export async function runSomPipeline(
   // ── Locate window & capture raw RGBA ───────────────────────────────────────
   let targetHwnd: unknown = hwnd ?? null;
   let origin = { x: 0, y: 0 };
+  // The window's rect at the moment its origin was read (null: not placed, origin stays 0,0).
+  let placedRect: { x: number; y: number; width: number; height: number } | null = null;
   let resolvedWindowTitle = windowTitle;
   const resolvedHwndOf = (h: unknown): string | undefined =>
     typeof h === "bigint" || typeof h === "number" ? String(h) : undefined;
@@ -965,6 +972,7 @@ export async function runSomPipeline(
     if (!win) throw new Error(`runSomPipeline: window not found: "${windowTitle}"`);
     targetHwnd = win.hwnd;
     origin = { x: win.region.x, y: win.region.y };
+    placedRect = { ...win.region };
     resolvedWindowTitle = win.title;
   } else {
     // Resolve origin from enumWindowsInZOrder for the known hwnd
@@ -974,9 +982,11 @@ export async function runSomPipeline(
     const rect = win ? null : getWindowRectByHwnd(targetHwnd);
     if (win) {
       origin = { x: win.region.x, y: win.region.y };
+      placedRect = { ...win.region };
       resolvedWindowTitle = win.title;
     } else if (rect !== null) {
       origin = { x: rect.x, y: rect.y };
+      placedRect = { ...rect };
     } else {
       console.error(
         `[SoM] WARNING: hwnd provided but window not found in enumWindowsInZOrder ` +
@@ -1156,5 +1166,5 @@ export async function runSomPipeline(
     region: { ...w.bbox },
     ...(w.rowAngle !== undefined && { rowAngle: w.rowAngle }),
   }));
-  return { somImage, elements, spans, origin, preprocessScale: effectiveScale, resolvedWindowTitle, resolvedHwnd: resolvedHwndOf(targetHwnd) };
+  return { somImage, elements, spans, ...(placedRect && { origin, windowRect: placedRect }), preprocessScale: effectiveScale, resolvedWindowTitle, resolvedHwnd: resolvedHwndOf(targetHwnd) };
 }

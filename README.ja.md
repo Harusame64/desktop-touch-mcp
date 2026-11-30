@@ -261,6 +261,7 @@ browser_click(selector)               → Chrome / Edge (CDP、再描画に強�
 desktop_act(lease, action='click')    → ネイティブ / ダイアログ / ビジュアル (entity ベース)
 click_element(name | automationId)    → desktop_act が ok:false の時の UIA フォールバック（リスト・ツリー・グリッドの項目には使わない）
 mouse_click(windowTitle, text, nth?) → UIA で中が見えない窓（ゲーム・Ruffle）のラベルを、いま OCR で読んで押す
+mouse_click(captureId, element) → screenshot(detail='som') の返事の要素を番号で押す
 mouse_click(x, y, captureId? | origin?+scale?) → 最終手段。dotByDot screenshot の captureId か origin+scale を使うこと
 ```
 

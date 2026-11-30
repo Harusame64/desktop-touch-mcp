@@ -192,12 +192,21 @@ describe("mouse_click with a SoM capture's element (public #1070)", () => {
     expect(r.capture.image).toEqual({ x: 35, y: 60 });
   });
 
+  it("says the point was not compared with the window (the image carries the marks)", async () => {
+    vi.mocked(patch.pixelsAtPoint).mockResolvedValue({ unread: "annotated" });
+    const r = reply(await mouseClickHandler({ ...CLICK, verifyDelivery: true, captureId: som(), element: 1 } as never));
+    expect(r.capture.atPoint).toEqual({ unread: "annotated" });
+    expect(r.hints.warnings.some((w: string) => w.startsWith("The point was not compared with the window now"))).toBe(true);
+  });
+
   it("refuses an element the capture does not have, a capture without elements, and element without captureId or with x/y", async () => {
     const id = som();
     expect(reply(await mouseClickHandler({ ...CLICK, captureId: id, element: 9 } as never)).code).toBe("InvalidArgs");
     expect(reply(await mouseClickHandler({ ...CLICK, captureId: capture(), element: 1 } as never)).code).toBe("InvalidArgs");
     expect(reply(await mouseClickHandler({ ...CLICK, element: 1 } as never)).code).toBe("InvalidArgs");
     expect(reply(await mouseClickHandler({ ...CLICK, captureId: id, element: 1, x: 1, y: 2 } as never)).code).toBe("InvalidArgs");
+    expect(reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: "Start", element: 1 } as never)).code).toBe("InvalidArgs");
+    expect(reply(await mouseClickHandler({ ...CLICK, captureId: id, element: 1, fixId: "fix-x" } as never)).code).toBe("InvalidArgs");
     expect(mockClick).not.toHaveBeenCalled();
   });
 });
