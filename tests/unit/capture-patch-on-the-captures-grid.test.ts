@@ -99,4 +99,14 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("an unchanged window scores 
       expect(r, `at ${image.x},${image.y}`).toEqual({ changed: false, similarity: 1 });
     }
   });
+
+  it("a window smaller now than what the capture scaled is not compared", async () => {
+    const img = await sharp(windowPixels(300, 199), { raw: { width: 300, height: 199, channels: 3 } })
+      .resize({ width: 150, height: 100, withoutEnlargement: true }).webp({ quality: 100 }).toBuffer();
+    const { captureId } = persistCapture(img, { mimeType: "image/webp", width: 150, height: 100 });
+    vi.mocked(win32.getWindowRectByHwnd).mockReturnValue({ x: 0, y: 0, width: 280, height: 199 });
+    vi.mocked(lb.captureFrame).mockResolvedValue({ rawPixels: windowPixels(280, 199), width: 280, height: 199, channels: 3 } as never);
+    const space = { captureId, width: 150, height: 100, origin: { x: 0, y: 0 }, scale: 0.5, cropSize: { width: 300, height: 199 } };
+    expect(await pixelsAtPoint(space as never, { x: 30, y: 30 }, { dx: 0, dy: 0 }, 1n)).toEqual({ unread: "window_smaller" });
+  });
 });

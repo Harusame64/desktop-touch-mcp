@@ -29,7 +29,7 @@ export const CHANGED_BELOW = 0.85;
 
 export type PixelsAtPoint =
   | { changed: boolean; similarity: number }
-  | { unread: "no_ssim" | "patch_too_small" | "window_rect_unread" | "window_capture_failed" | "patch_outside_window" | "error" };
+  | { unread: "no_ssim" | "patch_too_small" | "window_rect_unread" | "window_capture_failed" | "window_smaller" | "patch_outside_window" | "error" };
 
 /**
  * The stored image's patch around `image` against the window's pixels at the same place now: the capture's origin
@@ -75,8 +75,12 @@ export async function pixelsAtPoint(
     const cropY = Math.round(space.origin.y + moved.dy - corner.y);
     const cl = Math.max(0, cropX);
     const ct = Math.max(0, cropY);
-    const cw = Math.min(space.cropSize?.width ?? cropSide(space.width, s, frame.width - cl), frame.width - cl);
-    const ch = Math.min(space.cropSize?.height ?? cropSide(space.height, s, frame.height - ct), frame.height - ct);
+    // A window too small now for what the capture scaled cannot be scaled on its grid: not compared.
+    if (space.cropSize && (space.cropSize.width > frame.width - cl || space.cropSize.height > frame.height - ct)) {
+      return { unread: "window_smaller" };
+    }
+    const cw = space.cropSize?.width ?? cropSide(space.width, s, frame.width - cl);
+    const ch = space.cropSize?.height ?? cropSide(space.height, s, frame.height - ct);
     const tw = s === 1 ? cw : Math.round(cw * s);
     const th = s === 1 ? ch : Math.round(ch * s);
     // The patch in the scaled crop: shifted by whatever of the crop fell outside the frame.
