@@ -8,7 +8,7 @@ import { getWindows } from "../engine/nutjs.js";
 import { enumMonitors, getVirtualScreen, getWindowTitleW, getWindowRectByHwnd, enumWindowsInZOrder, getWindowRenderState } from "../engine/win32.js";
 import { getUiElements, extractActionableElements, WINUI3_CLASS_RE, detectUiaBlind } from "../engine/uia-bridge.js";
 import type { UiElementsResult } from "../engine/uia-bridge.js";
-import { recognizeWindow, recognizeWindowByHwnd, ocrWordsToLines, ocrWordsToActionable, runOcr, mergeNearbyWords, runSomPipeline, snapToDictionary, detectOcrLanguage, ocrLanguageWarning } from "../engine/ocr-bridge.js";
+import { recognizeWindow, recognizeWindowByHwnd, ocrWordsToLines, ocrWordsToActionable, runOcr, mergeNearbyWords, undoTextAngle, runSomPipeline, snapToDictionary, detectOcrLanguage, ocrLanguageWarning } from "../engine/ocr-bridge.js";
 import type { OcrDictionaryEntry, OcrWord } from "../engine/ocr-bridge.js";
 import { WindowExcludedError } from "../engine/tool-exclusion.js";
 import { refuseIfFrozen, WindowFrozenError } from "../engine/window-frozen.js";
@@ -1569,15 +1569,17 @@ export const screenshotOcrHandler = async ({
     // Scale image-local bboxes → screen coords, then merge adjacent characters
     const scaledWords = rawWords.map((w) => ({
       text: w.text,
-      ...(w.textAngle !== undefined ? { textAngle: w.textAngle } : {}),
-      bbox: {
+        bbox: {
         x: Math.round(origin.x + w.bbox.x * scaleX),
         y: Math.round(origin.y + w.bbox.y * scaleY),
         width: Math.max(1, Math.round(w.bbox.width * scaleX)),
         height: Math.max(1, Math.round(w.bbox.height * scaleY)),
       },
     }));
-    const merged = mergeNearbyWords(scaledWords);
+    // Merged in the engine's frame, then turned back onto the ink (#1070).
+    const merged = undoTextAngle(mergeNearbyWords(scaledWords), rawWords.deskew, {
+      scaleX, scaleY, offsetX: origin.x, offsetY: origin.y,
+    });
 
     // Apply sub-region filter if requested
     const filtered = subRegionFilter
