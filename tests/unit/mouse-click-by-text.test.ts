@@ -246,6 +246,22 @@ describe("labelsOf: the element pass joins neighbours, so the spans are matched 
     expect(labelsOf(som).map((l) => l.text)).toEqual(["Save As"]);
   });
 
+  it("tilted text: an element holds its outer words though its screen rect does not (codex on #1088)", () => {
+    // Four 20×20 controls 32 px apart along a 15° row: one element 176 px wide (in the OCR's frame) at their middle.
+    const t = (15 * Math.PI) / 180;
+    const along = (u: number) => ({ x: 100 + u * Math.cos(t), y: 300 + u * Math.sin(t) });
+    const span = (text: string, u: number) => {
+      const c = along(u);
+      return { text, clickAt: { x: Math.round(c.x), y: Math.round(c.y) }, region: { x: Math.round(c.x - 10), y: Math.round(c.y - 10), width: 20, height: 20 }, rowAngle: 15 };
+    };
+    const mid = along(98);
+    const som = {
+      elements: [{ id: 1, text: "A B C D", clickAt: { x: Math.round(mid.x), y: Math.round(mid.y) }, region: { x: Math.round(mid.x - 88), y: Math.round(mid.y - 10), width: 176, height: 20 }, confidence: 0.9 }],
+      spans: [span("A", 20), span("B", 72), span("C", 124), span("D", 176)].map((s, i) => ({ ...s, clickAt: along([20, 72, 124, 176][i]!) })),
+    };
+    expect(labelsOf(som).map((l) => l.text).sort()).toEqual(["A", "B", "C", "D"]);
+  });
+
   it("reads a row left to right though its boxes differ by a pixel or two (/code-review on #1088)", () => {
     const som = {
       elements: [label("Cancel", 400, 399), label("OK", 300, 400), label("Next", 300, 460)],

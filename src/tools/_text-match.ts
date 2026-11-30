@@ -97,9 +97,14 @@ type Span = NonNullable<SomPipelineResult["spans"]>[number];
  */
 export function labelsOf(som: Pick<SomPipelineResult, "elements" | "spans">): SomElement[] {
   const spans = som.spans ?? [];
+  // Which spans an element holds, in the OCR's own frame: on tilted text an element's rect is its turned centre with
+  // its unturned size, so on screen it does not hold the centres of its outer words (codex on #1088).
+  const angle = spans.find((sp) => sp.rowAngle !== undefined)?.rowAngle ?? 0;
+  const t = (-angle * Math.PI) / 180, cos = Math.cos(t), sin = Math.sin(t);
+  const level = (p: { x: number; y: number }) => ({ u: p.x * cos - p.y * sin, v: p.x * sin + p.y * cos });
   const inside = (sp: Span, el: SomElement) => {
-    const e = el.region;
-    return sp.clickAt.x >= e.x && sp.clickAt.x <= e.x + e.width && sp.clickAt.y >= e.y && sp.clickAt.y <= e.y + e.height;
+    const c = level(el.clickAt), p = level(sp.clickAt);
+    return Math.abs(p.u - c.u) <= el.region.width / 2 + 1 && Math.abs(p.v - c.v) <= el.region.height / 2 + 1;
   };
   const out: SomElement[] = [];
   for (const el of som.elements) {
