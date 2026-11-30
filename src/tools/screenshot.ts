@@ -8,7 +8,7 @@ import { getWindows } from "../engine/nutjs.js";
 import { enumMonitors, getVirtualScreen, getWindowTitleW, getWindowRectByHwnd, enumWindowsInZOrder, getWindowRenderState } from "../engine/win32.js";
 import { getUiElements, extractActionableElements, WINUI3_CLASS_RE, detectUiaBlind } from "../engine/uia-bridge.js";
 import type { UiElementsResult } from "../engine/uia-bridge.js";
-import { recognizeWindow, recognizeWindowByHwnd, ocrWordsToLines, ocrWordsToActionable, runOcr, mergeNearbyWords, undoTextAngle, runSomPipeline, snapToDictionary, detectOcrLanguage, ocrLanguageWarning } from "../engine/ocr-bridge.js";
+import { recognizeWindow, recognizeWindowByHwnd, ocrWordsToLines, ocrWordsToActionable, runOcr, mergeNearbyWords, undoTextAngle, ocrCaptureOptions, runSomPipeline, snapToDictionary, detectOcrLanguage, ocrLanguageWarning } from "../engine/ocr-bridge.js";
 import type { OcrDictionaryEntry, OcrWord } from "../engine/ocr-bridge.js";
 import { WindowExcludedError } from "../engine/tool-exclusion.js";
 import { refuseIfFrozen, WindowFrozenError } from "../engine/window-frozen.js";
@@ -1533,7 +1533,6 @@ export const screenshotOcrHandler = async ({
     }
 
     const origin = { x: win.region.x, y: win.region.y };
-    const maxDim = 1280;
 
     // Use PrintWindow (PW_RENDERFULLCONTENT) so the window is captured correctly
     // even when covered by other windows (e.g. Claude Code on top of Paint).
@@ -1543,7 +1542,7 @@ export const screenshotOcrHandler = async ({
     // go through the OCR entries that refuse it).
     refuseIfFrozen(win.hwnd, "screenshot");
     refuseIfMinimized(win.hwnd, "screenshot");
-    const captured = await captureWindowBackground(win.hwnd, maxDim);
+    const captured = await captureWindowBackground(win.hwnd, ocrCaptureOptions(win.hwnd));
     // Internal #246: a WGC frame covers the visible frame, not the rect; map through what it covers.
     // When the frame cannot be read or its shape is not the capture's, the rect, as before #246.
     const frame = capturedFrameRect(win.hwnd, captured.source, win.region, captured) ?? win.region;

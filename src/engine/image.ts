@@ -44,6 +44,11 @@ export interface CaptureOptions {
    * Applied before grayscale and resize. Used by screenshot_background sub-region capture.
    */
   crop?: { x: number; y: number; width: number; height: number };
+  /**
+   * PNG mode, for OCR: scale the (cropped) source by the factor this returns for its size, in place of the
+   * `maxDimension` cap. It may enlarge: Windows OCR reads small UI text far better a little above its native size.
+   */
+  scaleBy?: (width: number, height: number) => number;
 }
 
 export interface CaptureResult {
@@ -96,7 +101,16 @@ async function encodeToBase64(
   if (opts.grayscale) pipeline = pipeline.grayscale();
 
   const maxDimension = opts.maxDimension ?? 1280;
-  if (Math.max(srcWidth, srcHeight) > maxDimension) {
+  const factor = opts.scaleBy?.(srcWidth, srcHeight);
+  if (factor !== undefined) {
+    if (factor !== 1) {
+      pipeline = pipeline.resize({
+        width: Math.max(1, Math.round(srcWidth * factor)),
+        height: Math.max(1, Math.round(srcHeight * factor)),
+        fit: "fill",
+      });
+    }
+  } else if (Math.max(srcWidth, srcHeight) > maxDimension) {
     pipeline = pipeline.resize({
       width: srcWidth >= srcHeight ? maxDimension : undefined,
       height: srcWidth < srcHeight ? maxDimension : undefined,
