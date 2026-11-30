@@ -66,9 +66,9 @@ class Program
             var words = new List<string>();
             foreach (var line in ocrResult.Lines)
             {
-                // Line-level quality statistics — added as lineWordCount / lineCharCount.
-                // WinRT does not expose word-level confidence; these raw counts let the
-                // TypeScript layer derive quality signals (e.g. word density for ASCII lines).
+                // Line-level statistics — sent as lineWordCount / lineCharCount.
+                // WinRT does not expose word-level confidence. The server does not use these
+                // counts: its word-density penalty was removed (internal #442, see README).
                 // lineWordCount: number of OcrWord objects in this line
                 // lineCharCount: length of OcrLine.Text (includes inter-word spaces)
                 int lineWordCount = line.Words.Count;

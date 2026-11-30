@@ -15,7 +15,7 @@ Each word object:
   "text": "NORTH",
   "bbox": {"x": 10, "y": 5, "width": 50, "height": 12},
   "lineWordCount": 3,
-  "lineCharCount": 23
+  "lineCharCount": 25
 }
 ```
 

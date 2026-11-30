@@ -50,7 +50,7 @@ describe("hasGlyphConfusion", () => {
 // ── calibrateOcrConfidence ───────────────────────────────────────────────────
 
 describe("calibrateOcrConfidence", () => {
-  it("healthy ASCII word returns ≥ 0.85 (no penalties)", () => {
+  it("healthy ASCII word keeps the 0.7 base (no penalties)", () => {
     const result = calibrateOcrConfidence(word("Send", 14));
     // 0.7, and /^[A-Za-z0-9]{2,3}$/ → no (length=4) → 0.7
     expect(result).toBeGreaterThanOrEqual(0.68);
