@@ -126,7 +126,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@napi-rs/cli": "^3.10.12",
     "@nut-tree-fork/nut-js": "^4.2.6",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
     "eslint": "^10.15.0",
     "fast-check": "^4.10.3",
