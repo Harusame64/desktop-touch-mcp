@@ -253,12 +253,40 @@ export async function runOcr(pngBase64: string, language = detectOcrLanguage()):
   }
   const pngBytes = Buffer.from(pngBase64, "base64");
   const output = await runOcrExe(pngBytes, language, 20000);
-  const parsed = JSON.parse(output) as { words?: OcrWord[]; error?: string; language?: unknown };
+  const parsed = JSON.parse(output) as {
+    words?: OcrWord[]; error?: string; language?: unknown; textAngle?: unknown; imageWidth?: unknown; imageHeight?: unknown;
+  };
   if (parsed.error) throw new Error(parsed.error);
   // Keyed case-blind; an exe that does not say clears the entry rather than leave another read's answer (agy on #961).
   if (typeof parsed.language === "string" && parsed.language !== "") ocrEngineLanguage.set(language.toLowerCase(), parsed.language);
   else ocrEngineLanguage.delete(language.toLowerCase());
-  return parsed.words ?? [];
+  const words = parsed.words ?? [];
+  // An older win-ocr.exe sends no angle: its rects are passed on as they are.
+  if (typeof parsed.textAngle === "number" && typeof parsed.imageWidth === "number" && typeof parsed.imageHeight === "number") {
+    return undoTextAngle(words, parsed.textAngle, parsed.imageWidth, parsed.imageHeight);
+  }
+  return words;
+}
+
+/**
+ * Windows.Media.Ocr deskews the image before it reads it, and gives each word's rect in the deskewed image. On
+ * straight UI it still finds an angle (±1.6° and more, changing with the image's scale: win2 on #1070's spike),
+ * so a rect far from the centre lands 10–30 px off its ink, and a list's clickAt pressed the neighbouring item.
+ * Each rect's centre is rotated back by +textAngle about the image's centre (y down); its size is kept. Measured
+ * on 45 label reads: the distance to the ink centre went from a median of 11.7 px to 0.5 px.
+ */
+export function undoTextAngle(words: OcrWord[], textAngle: number, imageWidth: number, imageHeight: number): OcrWord[] {
+  if (!Number.isFinite(textAngle) || textAngle === 0) return words;
+  const t = (textAngle * Math.PI) / 180;
+  const cos = Math.cos(t), sin = Math.sin(t);
+  const ox = imageWidth / 2, oy = imageHeight / 2;
+  return words.map((w) => {
+    const cx = w.bbox.x + w.bbox.width / 2 - ox;
+    const cy = w.bbox.y + w.bbox.height / 2 - oy;
+    const nx = ox + cx * cos - cy * sin;
+    const ny = oy + cx * sin + cy * cos;
+    return { ...w, bbox: { ...w.bbox, x: Math.round(nx - w.bbox.width / 2), y: Math.round(ny - w.bbox.height / 2) } };
+  });
 }
 
 /**
