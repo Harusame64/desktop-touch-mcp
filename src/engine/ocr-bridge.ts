@@ -173,22 +173,28 @@ function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
   }
   lines.push(currentLine);
 
-  // ── Step 2+3: within each line, sort left-to-right, then merge ─────────
+  // ── Step 2+3: within each line, left to right, merge each word into a word it meets ──────
+  // Step 1 chains a "line" through any word at an in-between height (another column's, a small kana), so one line
+  // can hold two rows whose words interleave in x. Merging the line's words in x order by gap alone joined a
+  // character of each row (internal #454: Settings' two-row paragraph read as "テ能", "た新"). Each word now joins an
+  // open word only when their height ranges meet and the gap is small, so each row grows its own word. A row's
+  // punctuation sits low but inside the merged word's range, so it stays.
   const result: OcrWord[] = [];
 
   for (const line of lines) {
-    const lineWords = [...line].sort((a, b) => a.bbox.x - b.bbox.x);
-    let cur: OcrWord = { ...lineWords[0], bbox: { ...lineWords[0].bbox } };
+    const open: OcrWord[] = [];
+    for (const next of [...line].sort((a, b) => a.bbox.x - b.bbox.x)) {
+      let joined = false;
+      for (let k = open.length - 1; k >= 0; k--) {
+        const cur = open[k];
+        const curRight = cur.bbox.x + cur.bbox.width;
+        const gap      = next.bbox.x - curRight;
+        const avgH     = (cur.bbox.height + next.bbox.height) / 2;
+        // DPI-safe threshold: whichever is larger — fixed floor or half glyph height
+        const maxGap = Math.max(gapThreshold, avgH * 0.5);
+        const meets = Math.min(cur.bbox.y + cur.bbox.height, next.bbox.y + next.bbox.height) > Math.max(cur.bbox.y, next.bbox.y);
+        if (gap < -2 || gap > maxGap || !meets) continue;
 
-    for (let i = 1; i < lineWords.length; i++) {
-      const next    = lineWords[i];
-      const curRight = cur.bbox.x + cur.bbox.width;
-      const gap      = next.bbox.x - curRight;
-      const avgH     = (cur.bbox.height + next.bbox.height) / 2;
-      // DPI-safe threshold: whichever is larger — fixed floor or half glyph height
-      const maxGap = Math.max(gapThreshold, avgH * 0.5);
-
-      if (gap >= -2 && gap <= maxGap) {
         // Insert a space when the gap suggests a word boundary in Latin text
         const lastChar = cur.text[cur.text.length - 1] ?? "";
         const separator = gap > avgH * 0.25 && /[a-zA-Z0-9]/.test(lastChar) ? " " : "";
@@ -197,7 +203,7 @@ function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
         const newTop    = Math.min(cur.bbox.y, next.bbox.y);
         const newBottom = Math.max(cur.bbox.y + cur.bbox.height, next.bbox.y + next.bbox.height);
 
-        cur = {
+        open[k] = {
           text: cur.text + separator + next.text,
           bbox: {
             x: cur.bbox.x,
@@ -208,12 +214,12 @@ function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
           // Merged as they lie (no one shared angle): a pair that agrees keeps its angle for the next pass.
           ...(cur.rowAngle !== undefined && cur.rowAngle === next.rowAngle ? { rowAngle: cur.rowAngle } : {}),
         };
-      } else {
-        result.push(cur);
-        cur = { ...next, bbox: { ...next.bbox } };
+        joined = true;
+        break;
       }
+      if (!joined) open.push({ ...next, bbox: { ...next.bbox } });
     }
-    result.push(cur);
+    result.push(...open);
   }
 
   return result;
