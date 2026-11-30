@@ -23,6 +23,12 @@ export interface OcrWord {
   /** Bounding box in window-local screen coordinates. */
   bbox: { x: number; y: number; width: number; height: number };
   /**
+   * The engine's deskew angle (degrees) when `undoTextAngle` turned this rect back onto its ink. Rows are grouped in
+   * the engine's own (deskewed) frame through `rowY`, so text that really is tilted keeps its lines whole.
+   * Absent when the engine read the image straight, or an older win-ocr.exe did not say.
+   */
+  textAngle?: number;
+  /**
    * Number of OcrWord tokens in the originating OcrLine (from win-ocr.exe).
    * Used by calibrateOcrConfidence to derive word-density quality signals.
    * Absent when the word was synthesised (e.g. test fixtures without line info).
@@ -140,9 +146,7 @@ export function mergeNearbyWords(words: OcrWord[], gapThreshold = 12): OcrWord[]
   if (words.length === 0) return words;
 
   // Sort by vertical midpoint (not raw y) to handle subpixel y-jitter
-  const sorted = [...words].sort(
-    (a, b) => (a.bbox.y + a.bbox.height / 2) - (b.bbox.y + b.bbox.height / 2)
-  );
+  const sorted = [...words].sort((a, b) => rowY(a) - rowY(b));
 
   // ── Step 1: cluster into lines ──────────────────────────────────────────
   const lines: OcrWord[][] = [];
@@ -152,8 +156,8 @@ export function mergeNearbyWords(words: OcrWord[], gapThreshold = 12): OcrWord[]
     const prev = currentLine[currentLine.length - 1];
     const cur  = sorted[i];
     const avgH = (prev.bbox.height + cur.bbox.height) / 2;
-    const prevMidY = prev.bbox.y + prev.bbox.height / 2;
-    const curMidY  = cur.bbox.y  + cur.bbox.height  / 2;
+    const prevMidY = rowY(prev);
+    const curMidY  = rowY(cur);
 
     if (Math.abs(prevMidY - curMidY) < avgH * 0.6) {
       currentLine.push(cur);
@@ -209,6 +213,7 @@ export function mergeNearbyWords(words: OcrWord[], gapThreshold = 12): OcrWord[]
           },
           ...(mergedLineWordCount !== undefined ? { lineWordCount: mergedLineWordCount } : {}),
           ...(mergedLineCharCount !== undefined ? { lineCharCount: mergedLineCharCount } : {}),
+          ...(cur.textAngle !== undefined ? { textAngle: cur.textAngle } : {}),
         };
       } else {
         result.push(cur);
@@ -288,8 +293,23 @@ export function undoTextAngle(words: OcrWord[], textAngle: number, imageWidth: n
     // Near a corner the turn can carry a rect past the edge; the ink it stands for is inside the image.
     const x = Math.min(Math.max(Math.round(nx - w.bbox.width / 2), 0), Math.max(imageWidth - w.bbox.width, 0));
     const y = Math.min(Math.max(Math.round(ny - w.bbox.height / 2), 0), Math.max(imageHeight - w.bbox.height, 0));
-    return { ...w, bbox: { ...w.bbox, x, y } };
+    return { ...w, bbox: { ...w.bbox, x, y }, textAngle };
   });
+}
+
+/**
+ * Where a word sits across its row, for grouping words into rows. A rect turned back by `undoTextAngle` is
+ * measured in the engine's deskewed frame (its centre turned by −textAngle): on a tilted photo or scan the engine's
+ * angle is the real tilt, and there the rows are level, while the turned rects step down along each row (win2 on
+ * #1079: one row woven from two at 15°). Only differences between words are compared, so the turn's centre does
+ * not matter, and the value survives a uniform scale and a shift.
+ */
+export function rowY(w: OcrWord): number {
+  const cx = w.bbox.x + w.bbox.width / 2;
+  const cy = w.bbox.y + w.bbox.height / 2;
+  if (w.textAngle === undefined || !Number.isFinite(w.textAngle) || w.textAngle === 0) return cy;
+  const t = (w.textAngle * Math.PI) / 180;
+  return -cx * Math.sin(t) + cy * Math.cos(t);
 }
 
 /**
@@ -388,6 +408,7 @@ export async function recognizeWindowByHwnd(
   // Convert image-local coords → window-local screen coords
   const scaledWords: OcrWord[] = rawWords.map((w) => ({
     text: w.text,
+    ...(w.textAngle !== undefined ? { textAngle: w.textAngle } : {}),
     bbox: {
       x: Math.round(w.bbox.x * scaleX),
       y: Math.round(w.bbox.y * scaleY),
@@ -425,17 +446,15 @@ export async function recognizeWindow(
  */
 export function ocrWordsToLines(words: OcrWord[]): string {
   if (words.length === 0) return "";
-  const sorted = [...words].sort(
-    (a, b) => (a.bbox.y + a.bbox.height / 2) - (b.bbox.y + b.bbox.height / 2)
-  );
+  const sorted = [...words].sort((a, b) => rowY(a) - rowY(b));
   const lines: OcrWord[][] = [];
   let cur: OcrWord[] = [sorted[0]!];
   for (let i = 1; i < sorted.length; i++) {
     const prev = cur[cur.length - 1]!;
     const next = sorted[i]!;
     const avgH = (prev.bbox.height + next.bbox.height) / 2;
-    const prevMid = prev.bbox.y + prev.bbox.height / 2;
-    const nextMid = next.bbox.y + next.bbox.height / 2;
+    const prevMid = rowY(prev);
+    const nextMid = rowY(next);
     if (Math.abs(prevMid - nextMid) < avgH * 0.6) cur.push(next);
     else { lines.push(cur); cur = [next]; }
   }
@@ -965,6 +984,7 @@ export async function runSomPipeline(
   // Use effectiveScale (not scale) — DPI/OOM guards may have clamped it to 1.
   const scaledWords: OcrWord[] = rawWords.map((w) => ({
     text: w.text,
+    ...(w.textAngle !== undefined ? { textAngle: w.textAngle } : {}),
     bbox: {
       x:      Math.round(w.bbox.x      / effectiveScale),
       y:      Math.round(w.bbox.y      / effectiveScale),
@@ -976,6 +996,7 @@ export async function runSomPipeline(
   // Convert image-local → absolute screen coordinates
   const screenWords: OcrWord[] = scaledWords.map((w) => ({
     text: w.text,
+    ...(w.textAngle !== undefined ? { textAngle: w.textAngle } : {}),
     bbox: {
       x:      origin.x + w.bbox.x,
       y:      origin.y + w.bbox.y,

@@ -36,7 +36,7 @@ vi.mock("node:child_process", async (importOriginal) => {
   };
 });
 
-const { runOcr, undoTextAngle } = await import("../../src/engine/ocr-bridge.js");
+const { runOcr, undoTextAngle, mergeNearbyWords, ocrWordsToLines } = await import("../../src/engine/ocr-bridge.js");
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64");
 
@@ -58,7 +58,7 @@ describe("OCR rects are rotated back by the engine's deskew angle", () => {
 
   it("keeps each rect's size and text, and leaves the centre of the image where it is", () => {
     const [w] = undoTextAngle([word(370, 290)], 2.9, 800, 600);
-    expect(w).toEqual(word(370, 290));
+    expect(w).toEqual({ ...word(370, 290), textAngle: 2.9 });
     const [far] = undoTextAngle([word(700, 500)], 2.9, 800, 600);
     expect(far!.bbox.width).toBe(60);
     expect(far!.bbox.height).toBe(20);
@@ -84,6 +84,22 @@ describe("OCR rects are rotated back by the engine's deskew angle", () => {
   it("the -0 win-ocr.exe writes for a straight read changes nothing", () => {
     const ws = [word(10, 10)];
     expect(undoTextAngle(ws, -0, 800, 600)).toBe(ws);
+  });
+
+  it("text that really is tilted keeps its rows whole: rows are grouped in the engine's frame (/code-review, win2 on #1079)", () => {
+    // A scan turned 15°: the engine reads two level rows, 30 px apart, of 40×20 words 50 px apart. Turned back onto
+    // the ink, the words of one row step 13 px down per word, past the 0.6·height a row allows.
+    const at = (text: string, x: number, y: number) => ({ text, bbox: { x, y, width: 40, height: 20 } });
+    const deskewed = [
+      at("one", 100, 300), at("two", 150, 300), at("three", 200, 300), at("four", 250, 300), at("five", 300, 300),
+      at("uno", 100, 330), at("dos", 150, 330), at("tres", 200, 330), at("cuatro", 250, 330), at("cinco", 300, 330),
+    ];
+    const turned = undoTextAngle(deskewed, 15, 800, 600);
+    expect(turned[1]!.bbox.y - turned[0]!.bbox.y).toBeGreaterThan(12);
+    expect(ocrWordsToLines(turned)).toBe("one two three four five\nuno dos tres cuatro cinco");
+    const merged = mergeNearbyWords(turned, 12);
+    expect(merged.map((w) => w.text.replace(/ /g, ""))).toEqual(["onetwothreefourfive", "unodostrescuatrocinco"]);
+    expect(merged.every((w) => w.textAngle === 15)).toBe(true);
   });
 
   it("runOcr applies the angle win-ocr.exe sends", async () => {
