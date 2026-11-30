@@ -23,11 +23,13 @@ export interface OcrWord {
   /** Bounding box in window-local screen coordinates. */
   bbox: { x: number; y: number; width: number; height: number };
   /**
-   * The engine's deskew angle (degrees) when `undoTextAngle` turned this rect back onto its ink. Rows are grouped in
-   * the engine's own (deskewed) frame through `rowY`, so text that really is tilted keeps its lines whole.
+   * Set when `undoTextAngle` turned this rect back onto its ink: the direction (degrees, y down) of the engine's rows
+   * in this word's own coordinates. It is the engine's deskew angle, carried through the image→word scale (equal to
+   * it when the scale is the same on both axes). Merging and line grouping turn such words back into the engine's
+   * frame, where its rows are level, so text that really is tilted keeps its rows whole.
    * Absent when the engine read the image straight, or an older win-ocr.exe did not say.
    */
-  textAngle?: number;
+  rowAngle?: number;
   /**
    * Number of OcrWord tokens in the originating OcrLine (from win-ocr.exe).
    * Used by calibrateOcrConfidence to derive word-density quality signals.
@@ -143,10 +145,21 @@ async function runOcrExe(pngBytes: Buffer, language: string, timeoutMs: number):
  * with glyph height to stay correct across DPI settings.
  */
 export function mergeNearbyWords(words: OcrWord[], gapThreshold = 12): OcrWord[] {
+  const angle = sharedRowAngle(words);
+  if (angle === undefined) return mergeLevelWords(words, gapThreshold);
+  // Merge in the engine's frame, where the rows are level, and turn the merged rects back: merged as they lie, a
+  // tilted row's words would make one rect as tall as the row's slope (/code-review on #1079).
+  return mergeLevelWords(words.map((w) => turnCentre(w, -angle)), gapThreshold)
+    .map((w) => roundBox({ ...turnCentre(w, angle), rowAngle: angle }));
+}
+
+function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
   if (words.length === 0) return words;
 
   // Sort by vertical midpoint (not raw y) to handle subpixel y-jitter
-  const sorted = [...words].sort((a, b) => rowY(a) - rowY(b));
+  const sorted = [...words].sort(
+    (a, b) => (a.bbox.y + a.bbox.height / 2) - (b.bbox.y + b.bbox.height / 2)
+  );
 
   // ── Step 1: cluster into lines ──────────────────────────────────────────
   const lines: OcrWord[][] = [];
@@ -156,8 +169,8 @@ export function mergeNearbyWords(words: OcrWord[], gapThreshold = 12): OcrWord[]
     const prev = currentLine[currentLine.length - 1];
     const cur  = sorted[i];
     const avgH = (prev.bbox.height + cur.bbox.height) / 2;
-    const prevMidY = rowY(prev);
-    const curMidY  = rowY(cur);
+    const prevMidY = prev.bbox.y + prev.bbox.height / 2;
+    const curMidY  = cur.bbox.y  + cur.bbox.height  / 2;
 
     if (Math.abs(prevMidY - curMidY) < avgH * 0.6) {
       currentLine.push(cur);
@@ -213,7 +226,6 @@ export function mergeNearbyWords(words: OcrWord[], gapThreshold = 12): OcrWord[]
           },
           ...(mergedLineWordCount !== undefined ? { lineWordCount: mergedLineWordCount } : {}),
           ...(mergedLineCharCount !== undefined ? { lineCharCount: mergedLineCharCount } : {}),
-          ...(cur.textAngle !== undefined ? { textAngle: cur.textAngle } : {}),
         };
       } else {
         result.push(cur);
@@ -298,7 +310,7 @@ export interface OcrImageMap { scaleX: number; scaleY: number; offsetX: number; 
  *
  * Call it on words already merged in the engine's frame (mergeNearbyWords), where the rows are level: merging the
  * turned rects would join a tilted row's words into one tall rect and pull the next row in (/code-review on #1079).
- * Each turned word keeps the angle, as it falls on its own coordinates, for `rowY`.
+ * Each turned word keeps the row direction, as it falls on its own coordinates, in `rowAngle`.
  */
 export function undoTextAngle(words: OcrWord[], deskew: OcrDeskew | undefined, map: OcrImageMap): OcrWord[] {
   if (deskew === undefined || !Number.isFinite(deskew.textAngle) || deskew.textAngle === 0) return words;
@@ -316,23 +328,29 @@ export function undoTextAngle(words: OcrWord[], deskew: OcrDeskew | undefined, m
     const ny = Math.min(Math.max(oy + cx * sin + cy * cos, 0), imageHeight);
     const x = Math.round(map.offsetX + nx * map.scaleX - w.bbox.width / 2);
     const y = Math.round(map.offsetY + ny * map.scaleY - w.bbox.height / 2);
-    return { ...w, bbox: { ...w.bbox, x, y }, textAngle: rowAngle };
+    return { ...w, bbox: { ...w.bbox, x, y }, rowAngle };
   });
 }
 
-/**
- * Where a word sits across its row, for grouping words into rows. A rect turned back by `undoTextAngle` is
- * measured in the engine's deskewed frame (its centre turned by −textAngle): on a tilted photo or scan the engine's
- * angle is the real tilt, and there the rows are level, while the turned rects step down along each row (win2 on
- * #1079: one row woven from two at 15°). Only differences between words are compared, so the turn's centre and a
- * shift do not matter. Words with no angle (not turned) are grouped by their own midpoint, as before.
- */
-export function rowY(w: OcrWord): number {
-  const cx = w.bbox.x + w.bbox.width / 2;
-  const cy = w.bbox.y + w.bbox.height / 2;
-  if (w.textAngle === undefined || !Number.isFinite(w.textAngle) || w.textAngle === 0) return cy;
-  const t = (w.textAngle * Math.PI) / 180;
-  return -cx * Math.sin(t) + cy * Math.cos(t);
+/** The row angle every word shares, when they were turned back by `undoTextAngle`; else undefined (level as read). */
+function sharedRowAngle(words: OcrWord[]): number | undefined {
+  const angle = words[0]?.rowAngle;
+  if (angle === undefined || !Number.isFinite(angle) || angle === 0) return undefined;
+  return words.every((w) => w.rowAngle === angle) ? angle : undefined;
+}
+
+/** The word with its rect's centre turned by `deg` about (0, 0), its size kept, unrounded; `rowAngle` dropped. */
+function turnCentre(w: OcrWord, deg: number): OcrWord {
+  const t = (deg * Math.PI) / 180;
+  const cx = w.bbox.x + w.bbox.width / 2, cy = w.bbox.y + w.bbox.height / 2;
+  const nx = cx * Math.cos(t) - cy * Math.sin(t), ny = cx * Math.sin(t) + cy * Math.cos(t);
+  const { rowAngle: _dropped, ...rest } = w;
+  return { ...rest, bbox: { ...w.bbox, x: nx - w.bbox.width / 2, y: ny - w.bbox.height / 2 } };
+}
+
+function roundBox(w: OcrWord): OcrWord {
+  const x = Math.round(w.bbox.x), y = Math.round(w.bbox.y);
+  return { ...w, bbox: { x, y, width: Math.round(w.bbox.x + w.bbox.width) - x, height: Math.round(w.bbox.y + w.bbox.height) - y } };
 }
 
 /**
@@ -470,15 +488,20 @@ export async function recognizeWindow(
  */
 export function ocrWordsToLines(words: OcrWord[]): string {
   if (words.length === 0) return "";
-  const sorted = [...words].sort((a, b) => rowY(a) - rowY(b));
+  // Rows are found in the engine's frame, where they are level (see mergeNearbyWords).
+  const angle = sharedRowAngle(words);
+  const level = angle === undefined ? words : words.map((w) => turnCentre(w, -angle));
+  const sorted = [...level].sort(
+    (a, b) => (a.bbox.y + a.bbox.height / 2) - (b.bbox.y + b.bbox.height / 2)
+  );
   const lines: OcrWord[][] = [];
   let cur: OcrWord[] = [sorted[0]!];
   for (let i = 1; i < sorted.length; i++) {
     const prev = cur[cur.length - 1]!;
     const next = sorted[i]!;
     const avgH = (prev.bbox.height + next.bbox.height) / 2;
-    const prevMid = rowY(prev);
-    const nextMid = rowY(next);
+    const prevMid = prev.bbox.y + prev.bbox.height / 2;
+    const nextMid = next.bbox.y + next.bbox.height / 2;
     if (Math.abs(prevMid - nextMid) < avgH * 0.6) cur.push(next);
     else { lines.push(cur); cur = [next]; }
   }

@@ -63,7 +63,7 @@ describe("OCR rects are rotated back by the engine's deskew angle", () => {
 
   it("keeps each rect's size and text, and leaves the centre of the image where it is", () => {
     const [w] = undoTextAngle([word(370, 290)], at(2.9), ID);
-    expect(w).toEqual({ ...word(370, 290), textAngle: expect.closeTo(2.9, 9) });
+    expect(w).toEqual({ ...word(370, 290), rowAngle: expect.closeTo(2.9, 9) });
     const [far] = undoTextAngle([word(700, 500)], at(2.9), ID);
     expect(far!.bbox.width).toBe(60);
     expect(far!.bbox.height).toBe(20);
@@ -90,7 +90,7 @@ describe("OCR rects are rotated back by the engine's deskew angle", () => {
 
   it("a scale that differs by axis gives the row angle in the words' own coordinates (/code-review on #1079)", () => {
     const [w] = undoTextAngle([word(70, 298)], at(10), { scaleX: 2, scaleY: 1, offsetX: 0, offsetY: 0 });
-    expect(Math.tan((w!.textAngle! * Math.PI) / 180)).toBeCloseTo(Math.tan((10 * Math.PI) / 180) / 2, 9);
+    expect(Math.tan((w!.rowAngle! * Math.PI) / 180)).toBeCloseTo(Math.tan((10 * Math.PI) / 180) / 2, 9);
   });
 
   it("a word in a corner keeps its centre inside the image (/code-review on #1079)", () => {
@@ -123,7 +123,33 @@ describe("OCR rects are rotated back by the engine's deskew angle", () => {
     expect(mid(merged[1]!).y - mid(merged[0]!).y).toBeGreaterThan(30);
     expect(ocrWordsToLines(merged)).toBe("one two three four five lejos\nuno dos tres cuatro cinco");
     // A second merge over the turned rects (the SoM element pass) keeps the rows apart too.
+    expect(mergeNearbyWords(merged, 35).every((w) => w.bbox.height === 20)).toBe(true);
     expect(mergeNearbyWords(merged, 35).map((w) => w.text)).toEqual(["one two three four five", "lejos", "uno dos tres cuatro cinco"]);
+  });
+
+  it("the SoM element pass joins turned words in the engine's frame: one row's box stays one row tall (/code-review on #1079)", () => {
+    // 15°: stage-1 spans "Save" and "As" 20 px apart in the engine's frame, and a row below 30 px down. Joined as
+    // they lie on the ink, "Save As" would be ~36 px tall and reach into the row below.
+    const w = (text: string, x: number, y: number, width: number) => ({ text, bbox: { x, y, width, height: 20 } });
+    const spans = undoTextAngle([w("Save", 100, 300, 40), w("As", 160, 300, 20), w("below", 100, 330, 80)], at(15), ID);
+    const elements = mergeNearbyWords(spans, 35);
+    expect(elements.map((e) => e.text)).toEqual(["Save As", "below"]);
+    expect(elements[0]!.bbox.height).toBe(20);
+    expect(elements[0]!.bbox.width).toBe(80);
+    // Its centre is the turned centre of the joined span: the engine's (140, 310) turned about the image's centre.
+    const [ref] = undoTextAngle([w("x", 100, 300, 80)], at(15), ID);
+    expect(Math.abs(mid(elements[0]!).x - mid(ref!).x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(mid(elements[0]!).y - mid(ref!).y)).toBeLessThanOrEqual(1);
+    expect(elements[0]!.rowAngle).toBeCloseTo(15, 9);
+  });
+
+  it("words that do not all share one row angle are merged as they lie", () => {
+    // One turned word beside one that was never turned: there is no one frame to level, so neither is moved.
+    const [turned] = undoTextAngle([word(100, 300)], at(15), ID);
+    const plain = { text: "plain", bbox: { x: 400, y: 100, width: 60, height: 20 } };
+    const out = mergeNearbyWords([turned!, plain], 12);
+    expect(out).toContainEqual(plain);
+    expect(out.find((w) => w.text === "1-2 alpha")!.bbox).toEqual(turned!.bbox);
   });
 
   it("runOcr gives the engine's rects as they are, with the deskew beside them", async () => {
