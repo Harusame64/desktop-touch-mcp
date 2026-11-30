@@ -106,24 +106,37 @@ function standsApart(sp: Span, all: Span[], element: SomElement): boolean {
 }
 
 /**
- * The labels to match: the SoM elements, and the word spans the element pass joined when they stand apart like
- * separate controls (it joins neighbours up to 35 px apart, so [OK] [Cancel] come back as one element "OK Cancel").
- * A span that is an element already is not listed twice. Reading order: top to bottom, then left to right.
+ * The labels to match and to list: the SoM elements, except that an element whose word spans all stand apart like
+ * separate controls is replaced by those spans (the element pass joins neighbours up to 35 px apart, so [OK]
+ * [Cancel] come back as one element "OK Cancel", whose centre is between the buttons). An element whose words are
+ * a sentence keeps its one label. Reading order: by row (centres within 0.6 of a line), then left to right.
  */
 export function labelsOf(som: Pick<SomPipelineResult, "elements" | "spans">): SomElement[] {
-  const out: SomElement[] = [...som.elements];
   const spans = som.spans ?? [];
-  const same = (a: { text: string; clickAt: { x: number; y: number } }, b: typeof a) =>
-    a.text === b.text && Math.abs(a.clickAt.x - b.clickAt.x) <= 2 && Math.abs(a.clickAt.y - b.clickAt.y) <= 2;
-  for (const sp of spans) {
-    if (out.some((el) => same(el, sp))) continue;
-    const owner = som.elements.find((el) => {
-      const cx = sp.clickAt.x, cy = sp.clickAt.y, e = el.region;
-      return cx >= e.x && cx <= e.x + e.width && cy >= e.y && cy <= e.y + e.height;
-    });
-    if (owner && !standsApart(sp, spans, owner)) continue;
-    out.push({ id: 0, text: sp.text, clickAt: sp.clickAt, region: sp.region, confidence: owner?.confidence ?? 0.7 });
+  const inside = (sp: Span, el: SomElement) => {
+    const e = el.region;
+    return sp.clickAt.x >= e.x && sp.clickAt.x <= e.x + e.width && sp.clickAt.y >= e.y && sp.clickAt.y <= e.y + e.height;
+  };
+  const out: SomElement[] = [];
+  for (const el of som.elements) {
+    const own = spans.filter((sp) => inside(sp, el));
+    if (own.length >= 2 && own.every((sp) => standsApart(sp, own, el))) {
+      for (const sp of own) out.push({ id: 0, text: sp.text, clickAt: sp.clickAt, region: sp.region, confidence: el.confidence });
+    } else {
+      out.push(el);
+    }
   }
-  return out.sort((a, b) => (a.region.y - b.region.y) || (a.region.x - b.region.x));
+  return inReadingOrder(out);
 }
 
+function inReadingOrder(labels: SomElement[]): SomElement[] {
+  const byY = [...labels].sort((a, b) => a.clickAt.y - b.clickAt.y);
+  const rows: SomElement[][] = [];
+  for (const l of byY) {
+    const row = rows[rows.length - 1];
+    const ref = row?.[0];
+    if (row && ref && Math.abs(l.clickAt.y - ref.clickAt.y) < ((l.region.height + ref.region.height) / 2) * 0.6) row.push(l);
+    else rows.push([l]);
+  }
+  return rows.flatMap((row) => row.sort((a, b) => a.clickAt.x - b.clickAt.x));
+}

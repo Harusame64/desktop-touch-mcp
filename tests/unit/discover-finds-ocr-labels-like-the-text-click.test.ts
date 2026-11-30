@@ -28,7 +28,7 @@ const el = (text: string, x: number, y: number, width = 80) =>
 const entity = (label: string, sources: string[]) => ({ label, sources }) as never;
 
 describe("the OCR lane offers the labels the text click matches", () => {
-  it("[OK] [Cancel] joined as one element are offered as OK and Cancel too", async () => {
+  it("[OK] [Cancel] joined as one element are offered as OK and Cancel instead, not three overlapping entities", async () => {
     mockSom.mockResolvedValue({
       somImage: null, preprocessScale: 2, resolvedWindowTitle: "Dialog", resolvedHwnd: "77",
       elements: [el("OK Cancel", 300, 400, 160)],
@@ -38,7 +38,7 @@ describe("the OCR lane offers the labels the text click matches", () => {
       ],
     });
     const r = await fetchOcrCandidates({ windowTitle: "Dialog" });
-    expect(r.candidates.map((c) => c.label)).toEqual(["OK Cancel", "OK", "Cancel"]);
+    expect(r.candidates.map((c) => c.label)).toEqual(["OK", "Cancel"]);
     expect(r.candidates.every((c) => c.source === "ocr" && c.originHwnd === "77")).toBe(true);
   });
 });
@@ -57,7 +57,10 @@ describe("a discover query finds an OCR label as the text click folds it", () =>
     expect(ocrMatchRank(entity("St4rt", ["ocr"]), "start")).toBe(2);
     expect(ocrMatchRank(entity("Sta1t", ["ocr"]), "stalt")).toBe(1);
     expect(ocrMatchRank(entity("Press Start tO begin", ["ocr"]), "Start")).toBe(2);
-    expect(ocrMatchRank(entity("Start", ["uia"]), "Start")).toBe(2);
+    // A UIA name that is the query is an exact match too: it comes before an OCR look-alike (/code-review on #1088).
+    expect(ocrMatchRank(entity("Mail", ["uia"]), "mail")).toBe(0);
+    expect(ocrMatchRank(entity("Mall", ["ocr"]), "Mail")).toBe(1);
+    expect(ocrMatchRank(entity("Mailbox", ["uia"]), "Mail")).toBe(2);
   });
 });
 

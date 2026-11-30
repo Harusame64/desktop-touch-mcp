@@ -184,7 +184,7 @@ describe("matchText: a whole label, folded the same on both sides", () => {
 });
 
 describe("labelsOf: the element pass joins neighbours, so the spans are matched too (/code-review on #1087)", () => {
-  it("[OK] [Cancel] joined as one element are each found by their own span; a span that is an element is listed once", () => {
+  it("[OK] [Cancel] joined as one element are listed as OK and Cancel instead (its centre is between them)", () => {
     const som = {
       elements: [label("OK Cancel", 335, 400), label("Quit", 300, 500)],
       spans: [
@@ -194,7 +194,7 @@ describe("labelsOf: the element pass joins neighbours, so the spans are matched 
       ],
     };
     const labels = labelsOf(som);
-    expect(labels.map((l) => l.text)).toEqual(["OK Cancel", "OK", "Cancel", "Quit"]);
+    expect(labels.map((l) => l.text)).toEqual(["OK", "Cancel", "Quit"]);
     const ok = matchText(labels, "OK");
     expect(ok.kind === "one" && ok.target.clickAt).toEqual({ x: 300, y: 400 });
   });
@@ -220,6 +220,14 @@ describe("labelsOf: the element pass joins neighbours, so the spans are matched 
     };
     const load = matchText(labelsOf(som), "Load");
     expect(load.kind === "one" && load.target.clickAt).toEqual({ x: 130, y: 450 });
+  });
+
+  it("reads a row left to right though its boxes differ by a pixel or two (/code-review on #1088)", () => {
+    const som = {
+      elements: [label("Cancel", 400, 399), label("OK", 300, 400), label("Next", 300, 460)],
+      spans: [],
+    };
+    expect(labelsOf(som).map((l) => l.text)).toEqual(["OK", "Cancel", "Next"]);
   });
 });
 

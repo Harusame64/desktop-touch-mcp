@@ -73,14 +73,14 @@ export async function fetchOcrCandidates(
     // The handle the capture resolved — the one every entity below carries as `originHwnd` — beside
     // the one it was asked for, so a row shows the day those two differ.
     const read = { ...asked, resolvedHwnd: somResult.resolvedHwnd ?? null, elementCount: somResult.elements.length };
+    const labels = labelsOf(somResult);
 
     if (somResult.elements.length === 0) {
       return probeLane("ocr", "read", read, { candidates: [], warnings: [...hwndWarnings, "ocr_attempted_empty"] });
     }
 
-    // The elements, plus the word spans the element pass joined when they stand apart like separate controls ([OK]
-    // [Cancel] read as one element "OK Cancel"): the same labels mouse_click({text}) matches (public #1087).
-    const labels = labelsOf(somResult);
+    // The elements, with one whose words stand apart like separate controls ([OK] [Cancel] read as one element
+    // "OK Cancel") replaced by those words: the same labels mouse_click({text}) matches (public #1087, #1088).
     const candidates: UiEntityCandidate[] = labels.map((el): UiEntityCandidate => ({
       source: "ocr",
       target: { kind: "window", id: targetId },
@@ -100,7 +100,7 @@ export async function fetchOcrCandidates(
 
     // Phase 1 dataplane hook: feed this SoM run into the visual lane so the
     // next desktop_discover returns the same entities under source:"visual_gpu".
-    // Pass somResult.elements so the adapter skips a duplicate runSomPipeline call.
+    // Pass the labels so the adapter skips a duplicate runSomPipeline call.
     // Fire-and-forget: adapter has its own debounce; errors never block OCR return.
     try {
       const adapter = getOcrVisualAdapter(target);

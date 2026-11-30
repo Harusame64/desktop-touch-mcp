@@ -34,6 +34,7 @@ import { CandidateProducer } from "./candidate-producer.js";
 import { pushDirtySignal } from "./dirty-signal.js";
 import type { SomElement, OcrDictionaryEntry } from "../ocr-bridge.js";
 import { detectOcrLanguage } from "../ocr-bridge.js";
+import { labelsOf } from "../../tools/_text-match.js";
 
 /** Compute the targetKey that both visual-provider and pushDirtySignal use: the session's key (internal #215). */
 export function targetKeyFromSpec(target: TargetSpec): string {
@@ -165,7 +166,7 @@ export class OcrVisualAdapter {
         const hwnd = parsedHwnd ?? null;
         const title = target.windowTitle ?? "@active";
         const result = await runSomPipeline(title, hwnd, detectOcrLanguage(), 2, "auto", false, dictionary);
-        elements = result.elements;
+        elements = labelsOf(result); // the labels the OCR lane offers (public #1088)
         if (!target.tabId) originHwnd = originHwnd ?? result.resolvedHwnd;
       } catch (err) {
         // Internal #247: a frozen window is skipped, not a failure to log on every poll.

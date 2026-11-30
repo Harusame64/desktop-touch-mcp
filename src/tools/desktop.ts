@@ -49,9 +49,10 @@ function isOcrEntity(e: UiEntity): boolean {
 }
 
 /**
- * A label read by OCR, matched as mouse_click({text}) folds it (public #1087): width, case, spaces, dashes, and the
- * OCR's o/0, l/1/i and ー/・, so "S t a r t" and "Ｓｔａｒｔ" are found by "Start" and "St0p" by "Stop". Listing only:
- * the caller picks from the list and acts by lease, so a looser match here clicks nothing on its own.
+ * A label read by OCR, matched more loosely than mouse_click({text}) clicks (public #1087): a substring after folding
+ * width, case, spaces, dashes, and the OCR's o/0, l/1/i and ー/・, so "S t a r t" and "Ｓｔａｒｔ" are found by "Start"
+ * and "St0p" by "Stop". Listing only: the caller picks from the list and acts by lease, so a looser match here clicks
+ * nothing on its own. mouse_click({text}) still needs the whole label and never matches through look-alike letters.
  */
 export function ocrLabelMatchesQuery(e: UiEntity, query: string): boolean {
   if (!isOcrEntity(e) || !e.label) return false;
@@ -59,9 +60,13 @@ export function ocrLabelMatchesQuery(e: UiEntity, query: string): boolean {
   return q !== "" && foldConfusable(e.label).includes(q);
 }
 
-/** 0: an OCR label that is the query as a whole; 1: equal but for the OCR's misreads; 2: anything else. */
+/**
+ * 0: a label that is the query as a whole (an OCR label folded, any other by case); 1: an OCR label equal but for the
+ * OCR's misreads ("Mall" for "Mail"), after every exact match from any source (/code-review on #1088); 2: the rest.
+ */
 export function ocrMatchRank(e: UiEntity, query: string): number {
-  if (!isOcrEntity(e) || !e.label) return 2;
+  if (!e.label) return 2;
+  if (!isOcrEntity(e)) return e.label.toLowerCase() === query.toLowerCase() ? 0 : 2;
   if (foldLabel(e.label) === foldLabel(query)) return 0;
   if (foldConfusable(e.label) === foldConfusable(query)) return 1;
   return 2;
