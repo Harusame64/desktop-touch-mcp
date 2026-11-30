@@ -64,7 +64,7 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("pixelsAtPoint", () => {
     const space = await captured(scale);
     live();
     const ix = 150 * scale, iy = 100 * scale;
-    const r = await pixelsAtPoint(space, { x: ix, y: iy }, { x: 100 + 150, y: 200 + 100 }, 1n) as { changed: boolean; similarity: number };
+    const r = await pixelsAtPoint(space, { x: ix, y: iy }, { dx: 0, dy: 0 }, 1n) as { changed: boolean; similarity: number };
     expect(r.changed).toBe(false);
     expect(r.similarity).toBeGreaterThan(0.99);
   });
@@ -72,7 +72,7 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("pixelsAtPoint", () => {
   it.each([1, 0.5])("changed contents score low and read as changed (scale %s)", async (scale) => {
     const space = await captured(scale);
     live(1);
-    const r = await pixelsAtPoint(space, { x: 150 * scale, y: 100 * scale }, { x: 250, y: 300 }, 1n) as { changed: boolean; similarity: number };
+    const r = await pixelsAtPoint(space, { x: 150 * scale, y: 100 * scale }, { dx: 0, dy: 0 }, 1n) as { changed: boolean; similarity: number };
     expect(r.changed).toBe(true);
     expect(r.similarity).toBeLessThan(CHANGED_BELOW);
   });
@@ -80,15 +80,15 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("pixelsAtPoint", () => {
   it("a point off by 8 pixels scores lower than the right one (the mapping is what is measured)", async () => {
     const space = await captured(0.5);
     live();
-    const right = await pixelsAtPoint(space, { x: 75, y: 50 }, { x: 250, y: 300 }, 1n) as { similarity: number };
-    const off = await pixelsAtPoint(space, { x: 75, y: 50 }, { x: 258, y: 300 }, 1n) as { similarity: number };
+    const right = await pixelsAtPoint(space, { x: 75, y: 50 }, { dx: 0, dy: 0 }, 1n) as { similarity: number };
+    const off = await pixelsAtPoint(space, { x: 75, y: 50 }, { dx: 8, dy: 0 }, 1n) as { similarity: number };
     expect(right.similarity).toBeGreaterThan(off.similarity + 0.1);
   });
 
   it("a patch that would fall outside the window is not read", async () => {
     const space = await captured(1);
     live();
-    const r = await pixelsAtPoint(space, { x: 150, y: 100 }, { x: 105, y: 300 }, 1n);
+    const r = await pixelsAtPoint(space, { x: 150, y: 100 }, { dx: -145, dy: 0 }, 1n);
     expect(r).toMatchObject({ unread: "patch_outside_window" });
   });
 
@@ -97,7 +97,7 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("pixelsAtPoint", () => {
     const { captureId } = persistCapture(img, { mimeType: "image/png", width: W, height: H });
     live();
     const r = await pixelsAtPoint({ captureId, width: W, height: H, origin: { x: 100, y: 200 }, scale: 1 } as never,
-      { x: 150, y: 100 }, { x: 250, y: 300 }, 1n) as { changed: boolean; similarity: number };
+      { x: 150, y: 100 }, { dx: 0, dy: 0 }, 1n) as { changed: boolean; similarity: number };
     expect(r).toEqual({ changed: false, similarity: 1 });
   });
 
@@ -110,7 +110,7 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("pixelsAtPoint", () => {
     live();
     // Image (50, 40) is window (101 + 100, 51 + 80), screen (100 + 201, 200 + 131).
     const r = await pixelsAtPoint({ captureId, width: 100, height: 75, origin: { x: 201, y: 251 }, scale: 0.5 } as never,
-      { x: 50, y: 40 }, { x: 301, y: 331 }, 1n) as { changed: boolean; similarity: number };
+      { x: 50, y: 40 }, { dx: 0, dy: 0 }, 1n) as { changed: boolean; similarity: number };
     expect(r).toEqual({ changed: false, similarity: 1 });
   });
 
@@ -123,14 +123,14 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("pixelsAtPoint", () => {
     vi.mocked(win32.getVisibleFrameRectByHwnd).mockReturnValue({ x: 107, y: 200, width: FW, height: FH });
     vi.mocked(lb.captureFrame).mockResolvedValue({ rawPixels: windowPixels(FW, FH), width: FW, height: FH, channels: 3, source: "wgc" } as never);
     const r = await pixelsAtPoint({ captureId, width: FW, height: FH, origin: { x: 107, y: 200 }, scale: 1 } as never,
-      { x: 150, y: 100 }, { x: 257, y: 300 }, 1n) as { changed: boolean; similarity: number };
+      { x: 150, y: 100 }, { dx: 0, dy: 0 }, 1n) as { changed: boolean; similarity: number };
     expect(r).toEqual({ changed: false, similarity: 1 });
   });
 
   it("changed is decided on the similarity the reply shows", async () => {
     const space = await captured(1);
     live(1);
-    const r = await pixelsAtPoint(space as never, { x: 150, y: 100 }, { x: 250, y: 300 }, 1n);
+    const r = await pixelsAtPoint(space as never, { x: 150, y: 100 }, { dx: 0, dy: 0 }, 1n);
     expect(r).toHaveProperty("changed");
     const { changed, similarity } = r as { changed: boolean; similarity: number };
     expect(changed).toBe(similarity < CHANGED_BELOW);
@@ -143,7 +143,7 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("pixelsAtPoint", () => {
     for (let i = 0; i < W * H; i++) rgb.copy(rgba, i * 4, i * 3, i * 3 + 3);
     vi.mocked(win32.getWindowRectByHwnd).mockReturnValue({ x: 100, y: 200, width: W, height: H });
     vi.mocked(lb.captureFrame).mockResolvedValue({ rawPixels: rgba, width: W, height: H, channels: 4 } as never);
-    const r = await pixelsAtPoint(space as never, { x: 75, y: 50 }, { x: 250, y: 300 }, 1n) as { changed: boolean };
+    const r = await pixelsAtPoint(space as never, { x: 75, y: 50 }, { dx: 0, dy: 0 }, 1n) as { changed: boolean };
     expect(r.changed).toBe(false);
   });
 
@@ -151,7 +151,7 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("pixelsAtPoint", () => {
     const space = await captured(1);
     vi.mocked(win32.getWindowRectByHwnd).mockReturnValue({ x: 100, y: 200, width: W, height: H });
     vi.mocked(lb.captureFrame).mockResolvedValue({ rawPixels: windowPixels(W, H), width: W, height: H, channels: 3, source: "bitblt-fallback" } as never);
-    const r = await pixelsAtPoint(space as never, { x: 150, y: 100 }, { x: 250, y: 300 }, 1n);
+    const r = await pixelsAtPoint(space as never, { x: 150, y: 100 }, { dx: 0, dy: 0 }, 1n);
     expect(r).toEqual({ unread: "window_capture_failed" });
   });
 });

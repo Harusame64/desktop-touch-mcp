@@ -32,13 +32,14 @@ export type PixelsAtPoint =
   | { unread: "no_ssim" | "patch_too_small" | "window_rect_unread" | "window_capture_failed" | "patch_outside_window" | "error" };
 
 /**
- * The stored image's patch around `image` against the window's pixels around `screen` (where the click will land),
+ * The stored image's patch around `image` against the window's pixels at the same place now: the capture's origin
+ * moved by `moved`, the offset homing applied to the click (0 when the window has not moved),
  * scaled to the image's size. `hwnd` is the capture's window; a display capture is not compared.
  */
 export async function pixelsAtPoint(
   space: CaptureSpace,
   image: { x: number; y: number },
-  screen: { x: number; y: number },
+  moved: { dx: number; dy: number },
   hwnd: bigint,
 ): Promise<PixelsAtPoint> {
   try {
@@ -68,8 +69,10 @@ export async function pixelsAtPoint(
     if (!corner) return { unread: "window_rect_unread" };
     const s = space.scale;
     // Where the image's (0, 0) is in the frame now, in frame pixels, and the crop's size before scaling.
-    const cropX = Math.round(screen.x - corner.x - image.x / s);
-    const cropY = Math.round(screen.y - corner.y - image.y / s);
+    // From the saved origin, not from the click's point: that one is rounded, and taking image / s off it again
+    // can land one window pixel off at a scale like 2/3 (codex on 5cdeb808).
+    const cropX = Math.round(space.origin.x + moved.dx - corner.x);
+    const cropY = Math.round(space.origin.y + moved.dy - corner.y);
     const cl = Math.max(0, cropX);
     const ct = Math.max(0, cropY);
     const cw = Math.min(space.cropSize?.width ?? cropSide(space.width, s, frame.width - cl), frame.width - cl);

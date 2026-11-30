@@ -569,7 +569,7 @@ describe("#1070: the reply says whether the pixels at the point changed since th
     mockPatch.mockResolvedValueOnce({ changed: true, similarity: 0.54 });
     const r = reply(await mouseClickHandler({ ...VERIFY, captureId: id, x: 40, y: 60 }));
     expect(mockClick).toHaveBeenCalledTimes(1);
-    expect(mockPatch).toHaveBeenCalledWith(expect.objectContaining({ captureId: id }), { x: 40, y: 60 }, { x: 190, y: 350 }, HWND);
+    expect(mockPatch).toHaveBeenCalledWith(expect.objectContaining({ captureId: id }), { x: 40, y: 60 }, { dx: 0, dy: 0 }, HWND);
     // Read before the cursor moves onto the point.
     expect(mockPatch.mock.invocationCallOrder[0]!).toBeLessThan(mockMove.mock.invocationCallOrder[0]!);
     expect(r.capture.atPoint).toEqual({ changed: true, similarity: 0.54 });
@@ -597,7 +597,7 @@ describe("#1070: the reply says whether the pixels at the point changed since th
     mockRect.mockReturnValue({ ...AT_CAPTURE, x: 130, y: 190 });
     mockPatch.mockResolvedValueOnce({ changed: false, similarity: 0.99 });
     await mouseClickHandler({ ...VERIFY, captureId: id, x: 40, y: 60 });
-    expect(mockPatch).toHaveBeenCalledWith(expect.anything(), { x: 40, y: 60 }, { x: 220, y: 340 }, HWND);
+    expect(mockPatch).toHaveBeenCalledWith(expect.anything(), { x: 40, y: 60 }, { dx: 30, dy: -10 }, HWND);
   });
 
   it("the comparison gets the region size saved with the capture", async () => {

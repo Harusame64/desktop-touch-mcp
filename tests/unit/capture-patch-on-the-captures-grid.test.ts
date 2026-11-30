@@ -49,7 +49,7 @@ afterAll(() => {
 
 describe.skipIf(!nativeEngine?.computeSsimResidual)("an unchanged window scores 1 on the capture's grid", () => {
   // The sizes win2 measured: a maximized window and a normal one, at the dotByDotMaxDimension values that failed.
-  it.each([[1922, 1040, 960], [1922, 1040, 1000], [1922, 1040, 1280], [1100, 800, 550], [1100, 800, 551]])(
+  it.each([[1922, 1040, 960], [1922, 1040, 1000], [1922, 1040, 1280], [1920, 1040, 1280], [1100, 800, 550], [1100, 800, 551]])(
     "window %s×%s, dotByDotMaxDimension %s",
     async (W, H, maxDim) => {
       // encodeToWebP: scale = maxDim / longEdge, resize({width, height, withoutEnlargement}).
@@ -61,10 +61,10 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("an unchanged window scores 
       vi.mocked(win32.getWindowRectByHwnd).mockReturnValue({ x: 0, y: 0, width: W, height: H });
       vi.mocked(lb.captureFrame).mockResolvedValue({ rawPixels: windowPixels(W, H), width: W, height: H, channels: 3 } as never);
       const space = { captureId, width: ow, height: oh, origin: { x: 0, y: 0 }, scale: s };
-      for (const f of [0.1, 0.5, 0.9]) {
-        const image = { x: Math.round(ow * f), y: Math.round(oh * f) };
-        const r = await pixelsAtPoint(space as never, image, { x: image.x / s, y: image.y / s }, 1n);
-        expect(r, `at ${f}`).toEqual({ changed: false, similarity: 1 });
+      // 201 at scale 2/3 is 301.5 window pixels: the click's point rounds it (codex on 5cdeb808).
+      for (const image of [0.1, 0.5, 0.9].map((f) => ({ x: Math.round(ow * f), y: Math.round(oh * f) })).concat({ x: 201, y: 201 })) {
+        const r = await pixelsAtPoint(space as never, image, { dx: 0, dy: 0 }, 1n);
+        expect(r, `at ${image.x},${image.y}`).toEqual({ changed: false, similarity: 1 });
       }
     },
   );
@@ -80,7 +80,7 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("an unchanged window scores 
     vi.mocked(lb.captureFrame).mockResolvedValue({ rawPixels: windowPixels(W, H), width: W, height: H, channels: 3 } as never);
     const space = { captureId, width: 150, height: 100, origin: { x: 101, y: 51 }, scale: s, cropSize: { width: 300, height: 199 } };
     for (const image of [{ x: 30, y: 30 }, { x: 75, y: 50 }, { x: 120, y: 75 }]) {
-      const r = await pixelsAtPoint(space as never, image, { x: 101 + image.x / s, y: 51 + image.y / s }, 1n);
+      const r = await pixelsAtPoint(space as never, image, { dx: 0, dy: 0 }, 1n);
       expect(r, `at ${image.x},${image.y}`).toEqual({ changed: false, similarity: 1 });
     }
   });

@@ -854,7 +854,7 @@ export const mouseClickHandler = async ({
     // Public #1070: is what is under the point now what the capture showed there? Read before the cursor moves, so
     // a hover the move itself causes is not counted. Reported, not refused (the caller knows which change matters).
     const atPoint = captureReport && fromCapture?.pinned !== undefined && verifyDelivery
-      ? await pixelsAtPoint(fromCapture.space, { x, y }, { x: tx, y: ty }, fromCapture.pinned)
+      ? await pixelsAtPoint(fromCapture.space, { x, y }, { dx: captureReport.dx, dy: captureReport.dy }, fromCapture.pinned)
       : undefined;
     if (captureReport && atPoint) captureReport.report.atPoint = atPoint;
 
