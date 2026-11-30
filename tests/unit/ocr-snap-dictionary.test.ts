@@ -6,19 +6,8 @@ import {
   type OcrDictionaryEntry,
 } from "../../src/engine/ocr-bridge.js";
 
-function word(
-  text: string,
-  x = 100,
-  y = 100,
-  lineWordCount?: number,
-  lineCharCount?: number,
-): OcrWord {
-  return {
-    text,
-    bbox: { x, y, width: 80, height: 14 },
-    ...(lineWordCount !== undefined ? { lineWordCount } : {}),
-    ...(lineCharCount !== undefined ? { lineCharCount } : {}),
-  };
+function word(text: string, x = 100, y = 100): OcrWord {
+  return { text, bbox: { x, y, width: 80, height: 14 } };
 }
 
 function entry(label: string, rx?: number, ry?: number): OcrDictionaryEntry {
@@ -140,13 +129,6 @@ describe("snapToDictionary — tie-breaking", () => {
 // ── Field preservation ───────────────────────────────────────────────────────
 
 describe("snapToDictionary — field preservation", () => {
-  it("preserves lineWordCount and lineCharCount after snap", () => {
-    const w = word("SIJPPORT", 100, 100, 3, 25);
-    const result = snapToDictionary([w], [entry("SUPPORT")]);
-    expect(result[0]!.lineWordCount).toBe(3);
-    expect(result[0]!.lineCharCount).toBe(25);
-  });
-
   it("_correctedFrom holds the original OCR text", () => {
     const result = snapToDictionary([word("SIJPPORT")], [entry("SUPPORT")]);
     expect(result[0]!._correctedFrom).toBe("SIJPPORT");
@@ -168,7 +150,7 @@ describe("snapToDictionary — field preservation", () => {
 
 describe("snapToDictionary — confidence improvement", () => {
   it("snapped word has higher confidence than original broken word", () => {
-    const broken = word("こ一AMPLE-SIJPPORT", 100, 100, 7, 25);
+    const broken = word("こ一AMPLE-SIJPPORT", 100, 100);
     const [snapped] = snapToDictionary([broken], [entry("EXAMPLE-SUPPORT")], { maxDistance: 10 });
     expect(calibrateOcrConfidence(snapped!)).toBeGreaterThan(
       calibrateOcrConfidence(broken),
