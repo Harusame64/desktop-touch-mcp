@@ -285,7 +285,10 @@ export function undoTextAngle(words: OcrWord[], textAngle: number, imageWidth: n
     const cy = w.bbox.y + w.bbox.height / 2 - oy;
     const nx = ox + cx * cos - cy * sin;
     const ny = oy + cx * sin + cy * cos;
-    return { ...w, bbox: { ...w.bbox, x: Math.round(nx - w.bbox.width / 2), y: Math.round(ny - w.bbox.height / 2) } };
+    // Near a corner the turn can carry a rect past the edge; the ink it stands for is inside the image.
+    const x = Math.min(Math.max(Math.round(nx - w.bbox.width / 2), 0), Math.max(imageWidth - w.bbox.width, 0));
+    const y = Math.min(Math.max(Math.round(ny - w.bbox.height / 2), 0), Math.max(imageHeight - w.bbox.height, 0));
+    return { ...w, bbox: { ...w.bbox, x, y } };
   });
 }
 

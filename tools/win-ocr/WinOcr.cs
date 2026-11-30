@@ -98,7 +98,8 @@ class Program
             // The engine deskews the image before it reads, and the word rects are in the deskewed image: on
             // straight UI it finds ±1.6° and more, so a rect far from the centre is ~10-30 px off its ink. The
             // angle and the image size go out with the words, and the caller rotates each centre back by it.
-            string textAngle = ocrResult.TextAngle.HasValue
+            // NaN or Infinity would go out as bare tokens, which are not JSON: the whole read would fail.
+            string textAngle = ocrResult.TextAngle.HasValue && double.IsFinite(ocrResult.TextAngle.Value)
                 ? ocrResult.TextAngle.Value.ToString("R", CultureInfo.InvariantCulture)
                 : "null";
             Console.Out.Write("{\"language\":" + EscapeJson(engine.RecognizerLanguage.LanguageTag) +

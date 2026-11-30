@@ -71,6 +71,21 @@ describe("OCR rects are rotated back by the engine's deskew angle", () => {
     expect(undoTextAngle(ws, Number.NaN, 800, 600)).toBe(ws);
   });
 
+  it("a word in a corner stays inside the image (/code-review on #1079)", () => {
+    // 1920×1080 at +1.6°: a title-bar word at (5, 5) would turn to y ≈ −21, above the window's top edge.
+    const [top] = undoTextAngle([word(5, 5)], 1.6, 1920, 1080);
+    expect(top!.bbox.y).toBe(0);
+    expect(top!.bbox.x).toBeGreaterThanOrEqual(0);
+    const [bottom] = undoTextAngle([word(1855, 1055)], 1.6, 1920, 1080);
+    expect(bottom!.bbox.y).toBe(1080 - 20);
+    expect(bottom!.bbox.x).toBeLessThanOrEqual(1920 - 60);
+  });
+
+  it("the -0 win-ocr.exe writes for a straight read changes nothing", () => {
+    const ws = [word(10, 10)];
+    expect(undoTextAngle(ws, -0, 800, 600)).toBe(ws);
+  });
+
   it("runOcr applies the angle win-ocr.exe sends", async () => {
     exeOutput.value = JSON.stringify({ language: "ja", textAngle: 1.6, imageWidth: 800, imageHeight: 600, words: [word(70, 298)] });
     const [w] = await runOcr(PNG, "ja");
