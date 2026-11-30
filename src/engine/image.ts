@@ -62,6 +62,8 @@ export interface CaptureResult {
    * click can compare the window on the capture's own grid (#1078): the image's size cannot give it back.
    */
   sourceSize?: { width: number; height: number };
+  /** True when the pixels were made grey before encoding (opts.grayscale). */
+  grayscale?: boolean;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -112,6 +114,7 @@ async function encodeToBase64(
     height: meta.height ?? srcHeight,
     mimeType: "image/png",
     sourceSize: { width: srcWidth, height: srcHeight },
+    ...(opts.grayscale && { grayscale: true }),
   };
 }
 
@@ -163,6 +166,7 @@ async function encodeToWebP(
     mimeType: "image/webp",
     scale,
     sourceSize: { width: srcWidth, height: srcHeight },
+    ...(opts.grayscale && { grayscale: true }),
   };
 }
 

@@ -64,6 +64,8 @@ export interface CaptureGeometry {
    * (several sides round to one, and the window may have been resized since). Absent on older captures.
    */
   cropSize?: { width: number; height: number };
+  /** The capture was made grey: a click compares the window now in grey too (#1078). */
+  grayscale?: true;
 }
 
 export interface PersistedCapture {

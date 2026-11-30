@@ -33,6 +33,16 @@ function windowPixels(w: number, h: number, variant = 0): Buffer {
   return b;
 }
 
+function saturated(w: number, h: number): Buffer {
+  const hues = [[255, 0, 0], [0, 200, 0], [0, 0, 255], [255, 220, 0]];
+  const b = Buffer.alloc(w * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const c = hues[(Math.floor(x / 6) + Math.floor(y / 6)) % 4]!;
+    b.set(c, (y * w + x) * 3);
+  }
+  return b;
+}
+
 let dir: string;
 const saved = process.env.DESKTOP_TOUCH_SCREENSHOTS_DIR;
 beforeAll(() => {
@@ -92,13 +102,28 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("pixelsAtPoint", () => {
     expect(r).toMatchObject({ unread: "patch_outside_window" });
   });
 
-  it("a grayscale capture is compared with the window in grey", async () => {
-    const img = await sharp(windowPixels(W, H), { raw: { width: W, height: H, channels: 3 } }).grayscale().png().toBuffer();
-    const { captureId } = persistCapture(img, { mimeType: "image/png", width: W, height: H });
-    live();
-    const r = await pixelsAtPoint({ captureId, width: W, height: H, origin: { x: 100, y: 200 }, scale: 1 } as never,
+  it.each(["png", "webp"] as const)("a capture saved as grayscale (%s) is compared with the window in grey", async (format) => {
+    // WebP's decode leaves some grey pixels with G one off R: the flag saved with the capture decides, not the pixels.
+    // Saturated blocks (red, green, blue, yellow): their grey and the kernel's luma of the colour differ most.
+    const colour = saturated(W, H);
+    const grey = sharp(colour, { raw: { width: W, height: H, channels: 3 } }).grayscale();
+    const img = format === "png" ? await grey.png().toBuffer() : await grey.webp({ quality: 60 }).toBuffer();
+    const { captureId } = persistCapture(img, { mimeType: `image/${format}`, width: W, height: H });
+    vi.mocked(win32.getWindowRectByHwnd).mockReturnValue({ x: 100, y: 200, width: W, height: H });
+    vi.mocked(lb.captureFrame).mockResolvedValue({ rawPixels: colour, width: W, height: H, channels: 3 } as never);
+    const r = await pixelsAtPoint({ captureId, width: W, height: H, origin: { x: 100, y: 200 }, scale: 1, grayscale: true } as never,
       { x: 150, y: 100 }, { dx: 0, dy: 0 }, 1n) as { changed: boolean; similarity: number };
-    expect(r).toEqual({ changed: false, similarity: 1 });
+    expect(r.changed).toBe(false);
+    expect(r.similarity).toBeGreaterThan(0.95);
+  });
+
+  it("a scaled capture whose corner falls outside the frame now is not compared", async () => {
+    const space = await captured(0.5);
+    live();
+    // homing:false after the window moved right by 7: the capture's (0, 0) is 7 px left of the frame.
+    vi.mocked(win32.getWindowRectByHwnd).mockReturnValue({ x: 107, y: 200, width: W, height: H });
+    const r = await pixelsAtPoint(space as never, { x: 75, y: 50 }, { dx: 0, dy: 0 }, 1n);
+    expect(r).toEqual({ unread: "patch_outside_window" });
   });
 
   it("a region capture at scale 0.5 is cut and scaled on the capture's own grid", async () => {

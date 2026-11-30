@@ -75,6 +75,9 @@ export async function pixelsAtPoint(
     const cropY = Math.round(space.origin.y + moved.dy - corner.y);
     const cl = Math.max(0, cropX);
     const ct = Math.max(0, cropY);
+    // The capture's (0, 0) left of or above the frame now (a WGC frame 7 px in from a PrintWindow capture's corner,
+    // or homing:false after a move): cut short, the crop would be scaled on another grid. Not compared.
+    if (s !== 1 && (cl !== cropX || ct !== cropY)) return { unread: "patch_outside_window" };
     // A window too small now for what the capture scaled cannot be scaled on its grid: not compared.
     if (space.cropSize && (space.cropSize.width > frame.width - cl || space.cropSize.height > frame.height - ct)) {
       return { unread: "window_smaller" };
@@ -95,7 +98,8 @@ export async function pixelsAtPoint(
       .extract({ left: cl, top: ct, width: cw, height: ch }).removeAlpha().raw().toBuffer();
     let pipeline = sharp(crop, { raw: { width: cw, height: ch, channels: 3 } });
     // A grayscale capture is compared with the window in grey, made the way the capture made it.
-    if (isGrey(stored)) pipeline = pipeline.grayscale();
+    // Saved with the capture, not read off its pixels: WebP's decode leaves grey pixels with G one off R (/code-review).
+    if (space.grayscale) pipeline = pipeline.grayscale();
     if (s !== 1) {
       // The capture's own resize call (encodeToWebP): the same kernel and fit put both on one grid.
       const scaled = await pipeline.resize({ width: tw, height: th, withoutEnlargement: true }).raw().toBuffer({ resolveWithObject: true });
@@ -111,12 +115,6 @@ export async function pixelsAtPoint(
   } catch {
     return { unread: "error" };
   }
-}
-
-/** Every pixel of an RGB patch has R = G = B: a grayscale capture. */
-function isGrey(rgb: Buffer): boolean {
-  for (let i = 0; i + 2 < rgb.length; i += 3) if (rgb[i] !== rgb[i + 1] || rgb[i] !== rgb[i + 2]) return false;
-  return true;
 }
 
 /** One grey channel spread to three. */
