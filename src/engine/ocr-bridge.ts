@@ -129,9 +129,12 @@ async function runOcrExe(pngBytes: Buffer, language: string, timeoutMs: number):
  * "words". Merging produces "ファイル" instead of "フ","ァ","イ","ル".
  *
  * Algorithm:
- *  1. Cluster words into visual lines by vertical midpoint proximity.
- *  2. Within each line, sort left-to-right.
- *  3. Merge consecutive words whose horizontal gap ≤ max(gapThreshold, avgH×0.5).
+ *  1. Cluster words into visual lines by vertical midpoint proximity (chained word to word, so one "line" can hold
+ *     two rows bridged by another column's words).
+ *  2. Within each line, left to right, join each word to an open word on its row (its height range meets a band of
+ *     the line's median glyph height around that word's first or last full-height glyph; the nearest of those) when
+ *     the horizontal gap ≤ max(gapThreshold, avgH×0.5); otherwise it opens a word.
+ *  3. Return each line's words by row, then left to right.
  *
  * gapThreshold (default 12px) is a minimum baseline but the threshold scales
  * with glyph height to stay correct across DPI settings.
@@ -173,37 +176,57 @@ function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
   }
   lines.push(currentLine);
 
-  // ── Step 2+3: within each line, left to right, merge each word into a word it meets ──────
+  // ── Step 2+3: within each line, left to right, join each word to the open word on its row ──────
   // Step 1 chains a "line" through any word at an in-between height (another column's, a small kana), so one line
   // can hold two rows whose words interleave in x. Merging the line's words in x order by gap alone joined a
-  // character of each row (internal #454: Settings' two-row paragraph read as "テ能", "た新"). Each word now joins an
-  // open word only when their height ranges meet and the gap is small, so each row grows its own word. A row's
-  // punctuation sits low but inside the merged word's range, so it stays.
+  // character of each row (internal #454: Settings' two-row paragraph read as "テ能", "た新"). A word now joins an
+  // open word only when it sits on that word's row: its height range meets a band one median glyph height tall,
+  // centred on the open word's first glyph or on its last full-height glyph. The median, not each glyph's own
+  // height, so a thin glyph (一, ー) or a low one (、。) stays on its row and a tall one (（, 【) does not reach the
+  // next row; a glyph, not the merged box, so the row does not grow with what it takes (/code-review on #1092). Of
+  // the open words it may join, the nearest in height.
   const result: OcrWord[] = [];
+  const midY = (w: OcrWord): number => w.bbox.y + w.bbox.height / 2;
 
   for (const line of lines) {
-    const open: OcrWord[] = [];
+    const heights = line.map((w) => w.bbox.height).sort((a, b) => a - b);
+    const medianH = heights[Math.floor(heights.length / 2)];
+    const meetsBand = (w: OcrWord, centre: number): boolean =>
+      w.bbox.y < centre + medianH / 2 && w.bbox.y + w.bbox.height > centre - medianH / 2;
+    const open: Array<{ word: OcrWord; lastMid: number; rowMid: number }> = [];
     for (const next of [...line].sort((a, b) => a.bbox.x - b.bbox.x)) {
-      let joined = false;
-      for (let k = open.length - 1; k >= 0; k--) {
-        const cur = open[k];
-        const curRight = cur.bbox.x + cur.bbox.width;
-        const gap      = next.bbox.x - curRight;
-        const avgH     = (cur.bbox.height + next.bbox.height) / 2;
+      const nextMid = midY(next);
+      let best = -1;
+      let bestDy = Infinity;
+      for (let k = 0; k < open.length; k++) {
+        const cur = open[k].word;
+        if (!meetsBand(next, open[k].lastMid) && !meetsBand(next, open[k].rowMid)) continue;
+        const dy = Math.abs(nextMid - open[k].lastMid);
+        const gap = next.bbox.x - (cur.bbox.x + cur.bbox.width);
+        const avgH = (cur.bbox.height + next.bbox.height) / 2;
         // DPI-safe threshold: whichever is larger — fixed floor or half glyph height
         const maxGap = Math.max(gapThreshold, avgH * 0.5);
-        const meets = Math.min(cur.bbox.y + cur.bbox.height, next.bbox.y + next.bbox.height) > Math.max(cur.bbox.y, next.bbox.y);
-        if (gap < -2 || gap > maxGap || !meets) continue;
+        if (gap < -2 || gap > maxGap) continue;
+        if (dy < bestDy) { best = k; bestDy = dy; }
+      }
+      if (best < 0) {
+        open.push({ word: { ...next, bbox: { ...next.bbox } }, lastMid: nextMid, rowMid: nextMid });
+        continue;
+      }
+      const cur = open[best].word;
+      const curRight = cur.bbox.x + cur.bbox.width;
+      const gap = next.bbox.x - curRight;
+      const avgH = (cur.bbox.height + next.bbox.height) / 2;
+      // Insert a space when the gap suggests a word boundary in Latin text
+      const lastChar = cur.text[cur.text.length - 1] ?? "";
+      const separator = gap > avgH * 0.25 && /[a-zA-Z0-9]/.test(lastChar) ? " " : "";
 
-        // Insert a space when the gap suggests a word boundary in Latin text
-        const lastChar = cur.text[cur.text.length - 1] ?? "";
-        const separator = gap > avgH * 0.25 && /[a-zA-Z0-9]/.test(lastChar) ? " " : "";
+      const newRight  = Math.max(curRight, next.bbox.x + next.bbox.width);
+      const newTop    = Math.min(cur.bbox.y, next.bbox.y);
+      const newBottom = Math.max(cur.bbox.y + cur.bbox.height, next.bbox.y + next.bbox.height);
 
-        const newRight  = Math.max(curRight, next.bbox.x + next.bbox.width);
-        const newTop    = Math.min(cur.bbox.y, next.bbox.y);
-        const newBottom = Math.max(cur.bbox.y + cur.bbox.height, next.bbox.y + next.bbox.height);
-
-        open[k] = {
+      open[best] = {
+        word: {
           text: cur.text + separator + next.text,
           bbox: {
             x: cur.bbox.x,
@@ -213,13 +236,21 @@ function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
           },
           // Merged as they lie (no one shared angle): a pair that agrees keeps its angle for the next pass.
           ...(cur.rowAngle !== undefined && cur.rowAngle === next.rowAngle ? { rowAngle: cur.rowAngle } : {}),
-        };
-        joined = true;
-        break;
-      }
-      if (!joined) open.push({ ...next, bbox: { ...next.bbox } });
+        },
+        // A small glyph (、, ゃ, a superscript) does not move the row.
+        lastMid: next.bbox.height >= medianH * 0.6 ? nextMid : open[best].lastMid,
+        rowMid: open[best].rowMid,
+      };
     }
-    result.push(...open);
+    // By row (words whose first glyphs sit within 0.6 of the median height of each other), then left to right.
+    const rows: Array<{ mid: number; words: OcrWord[] }> = [];
+    for (const o of open) {
+      const row = rows.find((r) => Math.abs(r.mid - o.rowMid) < medianH * 0.6);
+      if (row) row.words.push(o.word);
+      else rows.push({ mid: o.rowMid, words: [o.word] });
+    }
+    rows.sort((a, b) => a.mid - b.mid);
+    for (const row of rows) result.push(...row.words);
   }
 
   return result;
