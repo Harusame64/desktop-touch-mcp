@@ -72,8 +72,8 @@ export async function pixelsAtPoint(
     const cropY = Math.round(screen.y - corner.y - image.y / s);
     const cl = Math.max(0, cropX);
     const ct = Math.max(0, cropY);
-    const cw = Math.min(Math.round(space.width / s), frame.width - cl);
-    const ch = Math.min(Math.round(space.height / s), frame.height - ct);
+    const cw = cropSide(space.width, s, frame.width - cl);
+    const ch = cropSide(space.height, s, frame.height - ct);
     const tw = s === 1 ? cw : Math.round(cw * s);
     const th = s === 1 ? ch : Math.round(ch * s);
     // The patch in the scaled crop: shifted by whatever of the crop fell outside the frame.
@@ -90,7 +90,8 @@ export async function pixelsAtPoint(
     // A grayscale capture is compared with the window in grey, made the way the capture made it.
     if (isGrey(stored)) pipeline = pipeline.grayscale();
     if (s !== 1) {
-      const scaled = await pipeline.resize(tw, th, { fit: "fill" }).raw().toBuffer({ resolveWithObject: true });
+      // The capture's own resize call (encodeToWebP): the same kernel and fit put both on one grid.
+      const scaled = await pipeline.resize({ width: tw, height: th, withoutEnlargement: true }).raw().toBuffer({ resolveWithObject: true });
       pipeline = sharp(scaled.data, { raw: { width: tw, height: th, channels: scaled.info.channels as 1 | 2 | 3 | 4 } });
     }
     const cut = await pipeline.extract({ left: wl, top: wt, width, height }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -116,4 +117,18 @@ function toRgb(grey: Buffer): Buffer {
   const out = Buffer.alloc(grey.length * 3);
   for (let i = 0; i < grey.length; i++) out[i * 3] = out[i * 3 + 1] = out[i * 3 + 2] = grey[i]!;
   return out;
+}
+
+/**
+ * The crop's side before the capture scaled it, from the image's side `out` and the scale. Several sides round to
+ * `out` (every one in [(out - 0.5) / s, (out + 0.5) / s)), and one window pixel too many or too few puts the whole
+ * resample on another grid (0.27 against 0.96 at scale 0.666). The side that reaches the frame's edge is the one a
+ * whole-window capture had; otherwise the middle one. Never more than the frame has.
+ */
+function cropSide(out: number, s: number, room: number): number {
+  if (s === 1) return Math.min(out, room);
+  const lo = Math.ceil((out - 0.5) / s);
+  const hi = Math.ceil((out + 0.5) / s) - 1;
+  if (room >= lo && room <= hi) return room;
+  return Math.min(Math.round(out / s), room);
 }

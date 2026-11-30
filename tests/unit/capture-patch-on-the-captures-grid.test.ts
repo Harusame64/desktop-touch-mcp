@@ -1,0 +1,71 @@
+/**
+ * Public #1070, win2 on #1078 — an unchanged window read changed:true at some scales (maximized Chrome at
+ * dotByDotMaxDimension 960 → 0.83, 1000 / 1280 → 0.77). The live frame was scaled on another grid than the
+ * capture's: a crop one window pixel off, and another resize fit. The capture here is made the way encodeToWebP
+ * makes it; every point of an unchanged window must then score like the capture itself.
+ */
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import sharp from "sharp";
+
+vi.mock("../../src/engine/layer-buffer.js", () => ({ captureFrame: vi.fn() }));
+vi.mock(import("../../src/engine/win32.js"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  getWindowRectByHwnd: vi.fn(),
+  getVisibleFrameRectByHwnd: vi.fn(),
+}));
+
+import { pixelsAtPoint } from "../../src/tools/_capture-patch.js";
+import { persistCapture, _resetCacheRootForTest } from "../../src/engine/screenshot-cache.js";
+import { nativeEngine } from "../../src/engine/native-engine.js";
+import * as lb from "../../src/engine/layer-buffer.js";
+import * as win32 from "../../src/engine/win32.js";
+
+/** Fine detail, like text: one-pixel columns and four-pixel rows. */
+function windowPixels(w: number, h: number): Buffer {
+  const b = Buffer.alloc(w * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 3;
+    const t = ((x >> 1) + (y >> 2)) % 3 === 0 ? 0 : 230;
+    b[i] = t; b[i + 1] = (t + x) % 256; b[i + 2] = t;
+  }
+  return b;
+}
+
+let dir: string;
+const saved = process.env.DESKTOP_TOUCH_SCREENSHOTS_DIR;
+beforeAll(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "dt-grid-"));
+  process.env.DESKTOP_TOUCH_SCREENSHOTS_DIR = dir;
+  _resetCacheRootForTest();
+});
+afterAll(() => {
+  if (saved === undefined) delete process.env.DESKTOP_TOUCH_SCREENSHOTS_DIR; else process.env.DESKTOP_TOUCH_SCREENSHOTS_DIR = saved;
+  _resetCacheRootForTest();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe.skipIf(!nativeEngine?.computeSsimResidual)("an unchanged window scores 1 on the capture's grid", () => {
+  // The sizes win2 measured: a maximized window and a normal one, at the dotByDotMaxDimension values that failed.
+  it.each([[1922, 1040, 960], [1922, 1040, 1000], [1922, 1040, 1280], [1100, 800, 550], [1100, 800, 551]])(
+    "window %s×%s, dotByDotMaxDimension %s",
+    async (W, H, maxDim) => {
+      // encodeToWebP: scale = maxDim / longEdge, resize({width, height, withoutEnlargement}).
+      const s = maxDim / Math.max(W, H);
+      const ow = Math.round(W * s), oh = Math.round(H * s);
+      const img = await sharp(windowPixels(W, H), { raw: { width: W, height: H, channels: 3 } })
+        .resize({ width: ow, height: oh, withoutEnlargement: true }).webp({ quality: 100 }).toBuffer();
+      const { captureId } = persistCapture(img, { mimeType: "image/webp", width: ow, height: oh });
+      vi.mocked(win32.getWindowRectByHwnd).mockReturnValue({ x: 0, y: 0, width: W, height: H });
+      vi.mocked(lb.captureFrame).mockResolvedValue({ rawPixels: windowPixels(W, H), width: W, height: H, channels: 3 } as never);
+      const space = { captureId, width: ow, height: oh, origin: { x: 0, y: 0 }, scale: s };
+      for (const f of [0.1, 0.5, 0.9]) {
+        const image = { x: Math.round(ow * f), y: Math.round(oh * f) };
+        const r = await pixelsAtPoint(space as never, image, { x: image.x / s, y: image.y / s }, 1n);
+        expect(r, `at ${f}`).toEqual({ changed: false, similarity: 1 });
+      }
+    },
+  );
+});
