@@ -455,7 +455,7 @@ export async function recognizeWindowByHwnd(
 
   // Convert image-local coords → window-local screen coords
   const scaledWords: OcrWord[] = rawWords.map((w) => ({
-    text: w.text,
+    ...w,
     bbox: {
       x: Math.round(w.bbox.x * scaleX),
       y: Math.round(w.bbox.y * scaleY),
@@ -1090,7 +1090,7 @@ export async function runSomPipeline(
   // ── Scale OCR coords back to original image space (÷ effectiveScale) ────────
   // Use effectiveScale (not scale) — DPI/OOM guards may have clamped it to 1.
   const scaledWords: OcrWord[] = rawWords.map((w) => ({
-    text: w.text,
+    ...w,
     bbox: {
       x:      Math.round(w.bbox.x      / effectiveScale),
       y:      Math.round(w.bbox.y      / effectiveScale),
@@ -1101,7 +1101,7 @@ export async function runSomPipeline(
 
   // Convert image-local → absolute screen coordinates
   const screenWords: OcrWord[] = scaledWords.map((w) => ({
-    text: w.text,
+    ...w,
     bbox: {
       x:      origin.x + w.bbox.x,
       y:      origin.y + w.bbox.y,
