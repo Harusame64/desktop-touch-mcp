@@ -93,17 +93,12 @@ describe("OCR rects are rotated back by the engine's deskew angle", () => {
     expect(Math.tan((w!.rowAngle! * Math.PI) / 180)).toBeCloseTo(Math.tan((10 * Math.PI) / 180) / 2, 9);
   });
 
-  it("a word in a corner keeps its centre inside the image (/code-review on #1079)", () => {
-    // 1920×1080 at +1.6°: a title-bar word centred at (35, 15) would turn to y ≈ −11, above the window's top edge.
-    const [top] = undoTextAngle([word(5, 5)], at(1.6, 1920, 1080), ID);
-    expect(mid(top!).y).toBe(0);
-    expect(mid(top!).x).toBeGreaterThanOrEqual(0);
-    const [bottom] = undoTextAngle([word(1855, 1055)], at(1.6, 1920, 1080), ID);
-    expect(mid(bottom!).y).toBe(1080);
-    expect(mid(bottom!).x).toBeLessThanOrEqual(1920);
-    // At 10° a word at the bottom-left would turn to x ≈ −48.
-    const [left] = undoTextAngle([word(0, 1060)], at(10, 1920, 1080), ID);
-    expect(mid(left!).x).toBe(0);
+  it("every word gets the same rigid turn, near the edge too: nothing is clamped (/code-review on #1079)", () => {
+    // A clamp moved one word off its row-mates, and the later passes that turn words level split it off. Two words
+    // of one engine row at the bottom-left of a 1920×1080 read at 10°: turned level again, they share a row.
+    const turned = undoTextAngle([word(0, 1060), word(100, 1060)], at(10, 1920, 1080), ID);
+    expect(mid(turned[0]!).x).toBeLessThan(0);
+    expect(ocrWordsToLines(turned)).toBe("1-2 alpha 1-2 alpha");
   });
 
   it("text that really is tilted keeps its rows whole: merged in the engine's frame, then turned (/code-review, win2 on #1079)", () => {
@@ -150,6 +145,11 @@ describe("OCR rects are rotated back by the engine's deskew angle", () => {
     const out = mergeNearbyWords([turned!, plain], 12);
     expect(out).toContainEqual(plain);
     expect(out.find((w) => w.text === "1-2 alpha")!.bbox).toEqual(turned!.bbox);
+    // Two turned words that merge in that pass keep their shared angle (/code-review on #1079).
+    const pair = undoTextAngle([word(100, 300), word(165, 300)], at(3), ID);
+    const joined = mergeNearbyWords([...pair, plain], 12).find((w) => w.text.startsWith("1-2 alpha"));
+    expect(joined!.text.replace(/ /g, "")).toBe("1-2alpha1-2alpha");
+    expect(joined!.rowAngle).toBeCloseTo(3, 9);
   });
 
   it("runOcr gives the engine's rects as they are, with the deskew beside them", async () => {
@@ -157,6 +157,13 @@ describe("OCR rects are rotated back by the engine's deskew angle", () => {
     const read = await runOcr(PNG, "ja");
     expect([...read]).toEqual([word(70, 298)]);
     expect(read.deskew).toEqual(at(1.6));
+  });
+
+  it("an image size that is not a positive number gives no deskew (/code-review on #1079)", async () => {
+    for (const size of [{ imageWidth: 0, imageHeight: 600 }, { imageWidth: 800, imageHeight: -1 }]) {
+      exeOutput.value = JSON.stringify({ language: "ja", textAngle: 1.6, ...size, words: [word(70, 298)] });
+      expect((await runOcr(PNG, "ja")).deskew).toBeUndefined();
+    }
   });
 
   it("an older win-ocr.exe that sends no angle, a null one, or -0 gives no deskew", async () => {

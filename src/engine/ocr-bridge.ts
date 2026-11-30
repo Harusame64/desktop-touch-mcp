@@ -226,6 +226,8 @@ function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
           },
           ...(mergedLineWordCount !== undefined ? { lineWordCount: mergedLineWordCount } : {}),
           ...(mergedLineCharCount !== undefined ? { lineCharCount: mergedLineCharCount } : {}),
+          // Merged as they lie (no one shared angle): a pair that agrees keeps its angle for the next pass.
+          ...(cur.rowAngle !== undefined && cur.rowAngle === next.rowAngle ? { rowAngle: cur.rowAngle } : {}),
         };
       } else {
         result.push(cur);
@@ -279,8 +281,9 @@ export async function runOcr(pngBase64: string, language = detectOcrLanguage()):
   else ocrEngineLanguage.delete(language.toLowerCase());
   const words: OcrRead = parsed.words ?? [];
   // An older win-ocr.exe sends no angle, and a straight read needs no turn: the rects are used as they are.
+  const size = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
   if (typeof parsed.textAngle === "number" && Number.isFinite(parsed.textAngle) && parsed.textAngle !== 0
-      && typeof parsed.imageWidth === "number" && typeof parsed.imageHeight === "number") {
+      && size(parsed.imageWidth) && size(parsed.imageHeight)) {
     words.deskew = { textAngle: parsed.textAngle, imageWidth: parsed.imageWidth, imageHeight: parsed.imageHeight };
   }
   return words;
@@ -304,8 +307,10 @@ export interface OcrImageMap { scaleX: number; scaleY: number; offsetX: number; 
  * straight UI it still finds an angle (±1.6° and more, changing with the image's scale: win2 on #1070's spike),
  * so a rect far from the centre lands 10–30 px off its ink, and a list's clickAt pressed the neighbouring item.
  * Each rect's centre is taken back into the image (`map`), rotated by +textAngle about the image's centre (y
- * down), kept inside the image, and mapped out again; its size is kept, so for really tilted text only the
- * centre is on the ink. Measured on 45 label reads: the distance to the ink centre went from a median of
+ * down), and mapped out again; its size is kept, so for really tilted text only the centre is on the ink. The
+ * turn is the same rigid move for every word and nothing is clamped: a word the engine read stands for ink inside
+ * the image, so its turned centre is inside too, and a clamp would move one word off its row-mates for the later
+ * merges that turn words level again (/code-review on #1079). Measured on 45 label reads: the distance to the ink centre went from a median of
  * 11.7 px to 0.5 px.
  *
  * Call it on words already merged in the engine's frame (mergeNearbyWords), where the rows are level: merging the
@@ -323,9 +328,8 @@ export function undoTextAngle(words: OcrWord[], deskew: OcrDeskew | undefined, m
   return words.map((w) => {
     const cx = (w.bbox.x + w.bbox.width / 2 - map.offsetX) / map.scaleX - ox;
     const cy = (w.bbox.y + w.bbox.height / 2 - map.offsetY) / map.scaleY - oy;
-    // Near a corner the turn can carry a centre past the edge; the ink it stands for is inside the image.
-    const nx = Math.min(Math.max(ox + cx * cos - cy * sin, 0), imageWidth);
-    const ny = Math.min(Math.max(oy + cx * sin + cy * cos, 0), imageHeight);
+    const nx = ox + cx * cos - cy * sin;
+    const ny = oy + cx * sin + cy * cos;
     const x = Math.round(map.offsetX + nx * map.scaleX - w.bbox.width / 2);
     const y = Math.round(map.offsetY + ny * map.scaleY - w.bbox.height / 2);
     return { ...w, bbox: { ...w.bbox, x, y }, rowAngle };
