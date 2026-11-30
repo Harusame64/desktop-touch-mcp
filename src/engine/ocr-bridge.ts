@@ -23,6 +23,14 @@ export interface OcrWord {
   /** Bounding box in window-local screen coordinates. */
   bbox: { x: number; y: number; width: number; height: number };
   /**
+   * Set when `undoTextAngle` turned this rect back onto its ink: the direction (degrees, y down) of the engine's rows
+   * in this word's own coordinates. It is the engine's deskew angle, carried through the image→word scale (equal to
+   * it when the scale is the same on both axes). Merging and line grouping turn such words back into the engine's
+   * frame, where its rows are level, so text that really is tilted keeps its rows whole.
+   * Absent when the engine read the image straight, or an older win-ocr.exe did not say.
+   */
+  rowAngle?: number;
+  /**
    * Number of OcrWord tokens in the originating OcrLine (from win-ocr.exe).
    * Used by calibrateOcrConfidence to derive word-density quality signals.
    * Absent when the word was synthesised (e.g. test fixtures without line info).
@@ -137,6 +145,15 @@ async function runOcrExe(pngBytes: Buffer, language: string, timeoutMs: number):
  * with glyph height to stay correct across DPI settings.
  */
 export function mergeNearbyWords(words: OcrWord[], gapThreshold = 12): OcrWord[] {
+  const angle = sharedRowAngle(words);
+  if (angle === undefined) return mergeLevelWords(words, gapThreshold);
+  // Merge in the engine's frame, where the rows are level, and turn the merged rects back: merged as they lie, a
+  // tilted row's words would make one rect as tall as the row's slope (/code-review on #1079).
+  return mergeLevelWords(words.map((w) => turnCentre(w, -angle)), gapThreshold)
+    .map((w) => roundBox({ ...turnCentre(w, angle), rowAngle: angle }));
+}
+
+function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
   if (words.length === 0) return words;
 
   // Sort by vertical midpoint (not raw y) to handle subpixel y-jitter
@@ -209,6 +226,8 @@ export function mergeNearbyWords(words: OcrWord[], gapThreshold = 12): OcrWord[]
           },
           ...(mergedLineWordCount !== undefined ? { lineWordCount: mergedLineWordCount } : {}),
           ...(mergedLineCharCount !== undefined ? { lineCharCount: mergedLineCharCount } : {}),
+          // Merged as they lie (no one shared angle): a pair that agrees keeps its angle for the next pass.
+          ...(cur.rowAngle !== undefined && cur.rowAngle === next.rowAngle ? { rowAngle: cur.rowAngle } : {}),
         };
       } else {
         result.push(cur);
@@ -244,7 +263,7 @@ export function detectOcrLanguage(): string {
  * Run Windows.Media.Ocr on a PNG image (provided as base64).
  * Returns words with bounding boxes in IMAGE-LOCAL coordinates.
  */
-export async function runOcr(pngBase64: string, language = detectOcrLanguage()): Promise<OcrWord[]> {
+export async function runOcr(pngBase64: string, language = detectOcrLanguage()): Promise<OcrRead> {
   if (!existsSync(EXE_PATH)) {
     throw new Error(
       `win-ocr.exe not found at ${EXE_PATH}. ` +
@@ -253,12 +272,89 @@ export async function runOcr(pngBase64: string, language = detectOcrLanguage()):
   }
   const pngBytes = Buffer.from(pngBase64, "base64");
   const output = await runOcrExe(pngBytes, language, 20000);
-  const parsed = JSON.parse(output) as { words?: OcrWord[]; error?: string; language?: unknown };
+  const parsed = JSON.parse(output) as {
+    words?: OcrWord[]; error?: string; language?: unknown; textAngle?: unknown; imageWidth?: unknown; imageHeight?: unknown;
+  };
   if (parsed.error) throw new Error(parsed.error);
   // Keyed case-blind; an exe that does not say clears the entry rather than leave another read's answer (agy on #961).
   if (typeof parsed.language === "string" && parsed.language !== "") ocrEngineLanguage.set(language.toLowerCase(), parsed.language);
   else ocrEngineLanguage.delete(language.toLowerCase());
-  return parsed.words ?? [];
+  const words: OcrRead = parsed.words ?? [];
+  // An older win-ocr.exe sends no angle, and a straight read needs no turn: the rects are used as they are.
+  const size = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
+  if (typeof parsed.textAngle === "number" && Number.isFinite(parsed.textAngle) && parsed.textAngle !== 0
+      && size(parsed.imageWidth) && size(parsed.imageHeight)) {
+    words.deskew = { textAngle: parsed.textAngle, imageWidth: parsed.imageWidth, imageHeight: parsed.imageHeight };
+  }
+  return words;
+}
+
+/** The engine's deskew: the angle it turned the image by before reading, and the image's size. */
+export interface OcrDeskew { textAngle: number; imageWidth: number; imageHeight: number }
+
+/**
+ * runOcr's words, in the engine's deskewed frame as win-ocr.exe gives them, with the deskew when the engine turned
+ * the image. Words are scaled and merged in that frame, where the engine's rows are level, and only the merged rects
+ * are turned back onto the ink (`undoTextAngle`).
+ */
+export type OcrRead = OcrWord[] & { deskew?: OcrDeskew };
+
+/** How image-local OCR coordinates were mapped onto the words' coordinates: out = offset + image · scale. */
+export interface OcrImageMap { scaleX: number; scaleY: number; offsetX: number; offsetY: number }
+
+/**
+ * Windows.Media.Ocr deskews the image before it reads it, and gives each word's rect in the deskewed image. On
+ * straight UI it still finds an angle (±1.6° and more, changing with the image's scale: win2 on #1070's spike),
+ * so a rect far from the centre lands 10–30 px off its ink, and a list's clickAt pressed the neighbouring item.
+ * Each rect's centre is taken back into the image (`map`), rotated by +textAngle about the image's centre (y
+ * down), and mapped out again; its size is kept, so for really tilted text only the centre is on the ink. The
+ * turn is the same rigid move for every word and nothing is clamped: a word the engine read stands for ink inside
+ * the image, so its turned centre is inside too, and a clamp would move one word off its row-mates for the later
+ * merges that turn words level again (/code-review on #1079). Measured on 45 label reads: the distance to the ink centre went from a median of
+ * 11.7 px to 0.5 px.
+ *
+ * Call it on words already merged in the engine's frame (mergeNearbyWords), where the rows are level: merging the
+ * turned rects would join a tilted row's words into one tall rect and pull the next row in (/code-review on #1079).
+ * Each turned word keeps the row direction, as it falls on its own coordinates, in `rowAngle`.
+ */
+export function undoTextAngle(words: OcrWord[], deskew: OcrDeskew | undefined, map: OcrImageMap): OcrWord[] {
+  if (deskew === undefined || !Number.isFinite(deskew.textAngle) || deskew.textAngle === 0) return words;
+  const { textAngle, imageWidth, imageHeight } = deskew;
+  const t = (textAngle * Math.PI) / 180;
+  const cos = Math.cos(t), sin = Math.sin(t);
+  const ox = imageWidth / 2, oy = imageHeight / 2;
+  // The row direction (cos, sin) mapped through a scale that may differ by axis.
+  const rowAngle = (Math.atan2(sin * map.scaleY, cos * map.scaleX) * 180) / Math.PI;
+  return words.map((w) => {
+    const cx = (w.bbox.x + w.bbox.width / 2 - map.offsetX) / map.scaleX - ox;
+    const cy = (w.bbox.y + w.bbox.height / 2 - map.offsetY) / map.scaleY - oy;
+    const nx = ox + cx * cos - cy * sin;
+    const ny = oy + cx * sin + cy * cos;
+    const x = Math.round(map.offsetX + nx * map.scaleX - w.bbox.width / 2);
+    const y = Math.round(map.offsetY + ny * map.scaleY - w.bbox.height / 2);
+    return { ...w, bbox: { ...w.bbox, x, y }, rowAngle };
+  });
+}
+
+/** The row angle every word shares, when they were turned back by `undoTextAngle`; else undefined (level as read). */
+function sharedRowAngle(words: OcrWord[]): number | undefined {
+  const angle = words[0]?.rowAngle;
+  if (angle === undefined || !Number.isFinite(angle) || angle === 0) return undefined;
+  return words.every((w) => w.rowAngle === angle) ? angle : undefined;
+}
+
+/** The word with its rect's centre turned by `deg` about (0, 0), its size kept, unrounded; `rowAngle` dropped. */
+function turnCentre(w: OcrWord, deg: number): OcrWord {
+  const t = (deg * Math.PI) / 180;
+  const cx = w.bbox.x + w.bbox.width / 2, cy = w.bbox.y + w.bbox.height / 2;
+  const nx = cx * Math.cos(t) - cy * Math.sin(t), ny = cx * Math.sin(t) + cy * Math.cos(t);
+  const { rowAngle: _dropped, ...rest } = w;
+  return { ...rest, bbox: { ...w.bbox, x: nx - w.bbox.width / 2, y: ny - w.bbox.height / 2 } };
+}
+
+function roundBox(w: OcrWord): OcrWord {
+  const x = Math.round(w.bbox.x), y = Math.round(w.bbox.y);
+  return { ...w, bbox: { x, y, width: Math.round(w.bbox.x + w.bbox.width) - x, height: Math.round(w.bbox.y + w.bbox.height) - y } };
 }
 
 /**
@@ -365,8 +461,10 @@ export async function recognizeWindowByHwnd(
     },
   }));
 
-  // Merge adjacent characters that Windows OCR split into individual words
-  return { words: mergeNearbyWords(scaledWords), origin };
+  // Merge adjacent characters that Windows OCR split into individual words, in the engine's frame; then turn the
+  // merged rects back onto the ink.
+  const words = undoTextAngle(mergeNearbyWords(scaledWords), rawWords.deskew, { scaleX, scaleY, offsetX: 0, offsetY: 0 });
+  return { words, origin };
 }
 
 /**
@@ -394,7 +492,10 @@ export async function recognizeWindow(
  */
 export function ocrWordsToLines(words: OcrWord[]): string {
   if (words.length === 0) return "";
-  const sorted = [...words].sort(
+  // Rows are found in the engine's frame, where they are level (see mergeNearbyWords).
+  const angle = sharedRowAngle(words);
+  const level = angle === undefined ? words : words.map((w) => turnCentre(w, -angle));
+  const sorted = [...level].sort(
     (a, b) => (a.bbox.y + a.bbox.height / 2) - (b.bbox.y + b.bbox.height / 2)
   );
   const lines: OcrWord[][] = [];
@@ -959,7 +1060,10 @@ export async function runSomPipeline(
   // UIA dictionary snap is applied after stage 1 (word-span level) for best accuracy.
   // Words are already screen-absolute at this point; dictionary rects must match.
   const _tClsStart = performance.now();
-  const merged  = mergeNearbyWords(screenWords);
+  // Merged in the engine's frame, then turned back onto the ink, before the dictionary snap and the element pass.
+  const merged  = undoTextAngle(mergeNearbyWords(screenWords), rawWords.deskew, {
+    scaleX: 1 / effectiveScale, scaleY: 1 / effectiveScale, offsetX: origin.x, offsetY: origin.y,
+  });
   const snapped = dictionary.length > 0 ? snapToDictionary(merged, dictionary) : merged;
   const elements = clusterOcrWords(snapped);
   console.error(`[SoM] clustering: ${(performance.now() - _tClsStart).toFixed(1)}ms  (${merged.length} words → ${elements.length} elements)`);

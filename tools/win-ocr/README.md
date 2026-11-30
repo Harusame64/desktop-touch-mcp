@@ -5,7 +5,9 @@ C# console application wrapping Windows.Media.Ocr (WinRT).
 ## Input / Output
 
 **Input**: PNG bytes on stdin.  
-**Output**: JSON on stdout — `{"language": "<tag of the engine that read>", "words": [...]}` or `{"error": "..."}`. With no OCR pack for the language asked, the engine of a user profile language reads, and `language` names it.
+**Output**: JSON on stdout — `{"language": "<tag of the engine that read>", "textAngle": <degrees or null>, "imageWidth": <px>, "imageHeight": <px>, "words": [...]}` or `{"error": "..."}`. With no OCR pack for the language asked, the engine of a user profile language reads, and `language` names it.
+
+`textAngle` is `OcrResult.TextAngle`: the engine deskews the image before reading, and the word rects are in the deskewed image (it finds ±1.6° and more even on straight UI). The caller rotates each rect's centre back by +textAngle about the image's centre (`undoTextAngle` in `src/engine/ocr-bridge.ts`).
 
 Each word object:
 ```json
