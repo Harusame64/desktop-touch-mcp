@@ -146,4 +146,12 @@ describe.skipIf(!nativeEngine?.computeSsimResidual)("pixelsAtPoint", () => {
     const r = await pixelsAtPoint(space as never, { x: 75, y: 50 }, { x: 250, y: 300 }, 1n) as { changed: boolean };
     expect(r.changed).toBe(false);
   });
+
+  it("a screen grab (the fallback when PrintWindow and WGC fail) is not compared as the window's pixels", async () => {
+    const space = await captured(1);
+    vi.mocked(win32.getWindowRectByHwnd).mockReturnValue({ x: 100, y: 200, width: W, height: H });
+    vi.mocked(lb.captureFrame).mockResolvedValue({ rawPixels: windowPixels(W, H), width: W, height: H, channels: 3, source: "bitblt-fallback" } as never);
+    const r = await pixelsAtPoint(space as never, { x: 150, y: 100 }, { x: 250, y: 300 }, 1n);
+    expect(r).toEqual({ unread: "window_capture_failed" });
+  });
 });

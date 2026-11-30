@@ -62,6 +62,8 @@ export async function pixelsAtPoint(
     if (!live) return { unread: "window_rect_unread" };
     const frame = await captureFrame(hwnd, live);
     if (!frame) return { unread: "window_capture_failed" };
+    // A screen grab (PrintWindow and WGC both failed) holds whatever covers the window, not the window's own pixels.
+    if (frame.source === "bitblt-fallback") return { unread: "window_capture_failed" };
     const corner = capturedFrameRect(hwnd, frame.source ?? "printwindow", live, frame);
     if (!corner) return { unread: "window_rect_unread" };
     const s = space.scale;
