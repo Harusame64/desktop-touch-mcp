@@ -1178,7 +1178,7 @@ export const screenshotHandler = async (args: {
       // Internal #246: a WGC rescue frame starts at the visible frame, not the rect's corner; its
       // origin comes from there, or it gets none when that cannot be read.
       const rescueFrame = result.source === "wgc"
-        ? capturedFrameRect(targetHwnd, result.source, windowRegion, cropForCapture ? undefined : { width: result.width, height: result.height })
+        ? capturedFrameRect(targetHwnd, result.source, windowRegion, cropForCapture ? undefined : (result.sourceSize ?? result))
         : null;
       // Public #1068: the origin the text gives, as data (null where it gives none), and the scale unrounded.
       let structuredOrigin: { x: number; y: number } | null = null;
@@ -1421,7 +1421,7 @@ export const screenshotBgHandler = async ({
           hwnd,
           result.source,
           windowScreenRegion ?? { x: 0, y: 0, width: 0, height: 0 },
-          region ? undefined : { width: result.width, height: result.height },
+          region ? undefined : (result.sourceSize ?? result),
         )
       : windowScreenRegion;
     let originPrinted = false;
