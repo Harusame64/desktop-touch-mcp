@@ -3281,8 +3281,11 @@ const UIA_BLIND_MIN_ELEMENTS = 5;
 const UIA_BLIND_PANE_AREA_RATIO = 0.9;
 
 /** The caption parts Windows' own frame exposes under a TitleBar; automation ids are not localised (names are). */
-// "Help" is the "?" button of a WinForms HelpButton form (win2, internal dev/w-ocr-text-click-ruffle 75ad676e).
-const CAPTION_PART_IDS = new Set(["SystemMenuBar", "Minimize-Restore", "Maximize-Restore", "Close", "Help"]);
+// "Help" is the "?" button of a WinForms HelpButton form (win2, internal dev/w-ocr-text-click-ruffle 75ad676e). Each
+// id goes with the control type it has there, so an app's own control that happens to carry the id is not taken.
+const CAPTION_PART_TYPES = new Map([
+  ["SystemMenuBar", "MenuBar"], ["Minimize-Restore", "Button"], ["Maximize-Restore", "Button"], ["Close", "Button"], ["Help", "Button"],
+]);
 
 /**
  * The elements of the system title bar: each `TitleBar` element, the caption parts under it (the system menu bar
@@ -3306,7 +3309,7 @@ export function titleBarChrome(elements: UiElement[]): Set<UiElement> {
     // A TitleBar with no rect cannot tell its parts from a dialog's own: none is taken (/code-review on #1086).
     const band = bar.boundingRect;
     const level = (r: UiElement["boundingRect"]) => band != null && r != null && r.y < band.y + band.height && r.y + r.height > band.y;
-    const parts = elements.filter((el) => el.depth === bar.depth + 1 && CAPTION_PART_IDS.has(el.automationId) && level(el.boundingRect));
+    const parts = elements.filter((el) => el.depth === bar.depth + 1 && CAPTION_PART_TYPES.get(el.automationId) === el.controlType && level(el.boundingRect));
     for (const part of parts) chrome.add(part);
     const menu = parts.find((el) => el.automationId === "SystemMenuBar")?.boundingRect;
     if (menu) {

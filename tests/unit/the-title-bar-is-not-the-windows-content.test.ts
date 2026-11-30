@@ -85,6 +85,7 @@ describe("the system title bar is not counted as the window's content", () => {
       el(2, "Button", "Close", "Close", 900, 780, 80, 24), // a dialog's Close, below the caption
       el(2, "MenuItem", "", "File", 190, 213, 40, 20),
       el(3, "MenuItem", "", "Open", 190, 233, 40, 20), // two levels under, but not on the system menu's rect
+      el(2, "Pane", "Help", "", 600, 186, 30, 24), // an app's own element with a caption id, level with the caption
     ];
     const chrome = titleBarChrome(own);
     expect(chrome.size).toBe(6);
