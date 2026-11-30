@@ -101,7 +101,9 @@ async function encodeToBase64(
   if (opts.grayscale) pipeline = pipeline.grayscale();
 
   const maxDimension = opts.maxDimension ?? 1280;
-  const factor = opts.scaleBy?.(srcWidth, srcHeight);
+  const wanted = opts.scaleBy?.(srcWidth, srcHeight);
+  // A factor that is not a finite positive number falls back to the maxDimension cap.
+  const factor = wanted !== undefined && Number.isFinite(wanted) && wanted > 0 ? wanted : undefined;
   if (factor !== undefined) {
     if (factor !== 1) {
       pipeline = pipeline.resize({
@@ -558,7 +560,8 @@ export function capturedFrameRect(
    * The whole captured image's size (not a crop of it), when known. A WGC frame whose shape is not
    * the visible frame's — a maximised window, a resize between capture and read — is not mapped
    * through it: `null` (gate 2 on #770). The rect differs from the frame by ~1 % in shape at a 7 px
-   * border, so the tolerance (0.5 %) catches the rect too; downscaling keeps the shape.
+   * border, so the tolerance (0.5 %) catches the rect too. Pass the size before any scaling (`sourceSize`):
+   * scaling rounds each side on its own, which on a short image is past the tolerance.
    */
   captured?: { width: number; height: number },
 ): ScreenRect | null {

@@ -1545,7 +1545,8 @@ export const screenshotOcrHandler = async ({
     const captured = await captureWindowBackground(win.hwnd, ocrCaptureOptions(win.hwnd));
     // Internal #246: a WGC frame covers the visible frame, not the rect; map through what it covers.
     // When the frame cannot be read or its shape is not the capture's, the rect, as before #246.
-    const frame = capturedFrameRect(win.hwnd, captured.source, win.region, captured) ?? win.region;
+    // The frame's own size for the shape check: the OCR scale rounds each side on its own (/code-review on #1085).
+    const frame = capturedFrameRect(win.hwnd, captured.source, win.region, captured.sourceSize ?? captured) ?? win.region;
     origin.x = frame.x;
     origin.y = frame.y;
     const scaleX = frame.width / captured.width;

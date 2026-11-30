@@ -41,7 +41,7 @@ describe("ocrReadScale: how much a window image is scaled before OCR", () => {
     expect(ocrReadScale(1920, 1032, 96)).toBe(1.5);
   });
 
-  it("less as the dpi makes text larger: 1.25× at 120 dpi, 1× at 144, and never below 1 for the dpi alone", () => {
+  it("less as the dpi makes text larger: 1.2× at 120 dpi, 1× at 144, and never below 1 for the dpi alone", () => {
     expect(ocrReadScale(1920, 1032, 120)).toBeCloseTo(1.2, 9);
     expect(ocrReadScale(1920, 1032, 144)).toBe(1);
     expect(ocrReadScale(1920, 1032, 192)).toBe(1);
@@ -91,6 +91,14 @@ describe("captureWindowBackground with scaleBy: the OCR capture", () => {
     mockPrintWindowToBuffer.mockReturnValue({ data: gradient(2000, 20), width: 2000, height: 20 });
     const r = await captureWindowBackground(1n, { scaleBy: () => 1 });
     expect([r.width, r.height]).toEqual([2000, 20]);
+  });
+
+  it("a factor that is not a finite positive number falls back to the 1280 cap (/code-review on #1085)", async () => {
+    for (const bad of [Number.NaN, 0, -1, Number.POSITIVE_INFINITY]) {
+      mockPrintWindowToBuffer.mockReturnValue({ data: gradient(2000, 20), width: 2000, height: 20 });
+      const r = await captureWindowBackground(1n, { scaleBy: () => bad });
+      expect(r.width).toBe(1280);
+    }
   });
 
   it("without scaleBy the 1280 cap is as it was (every other capture)", async () => {

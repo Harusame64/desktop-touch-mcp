@@ -438,12 +438,13 @@ export async function recognizeWindowByHwnd(
 
   // Internal #246: a WGC frame covers the visible frame, not the rect (7 px inside it on win2's
   // machine); map its words through what it covers. Unreadable, moved, or not the capture's shape →
-  // the rect, as before.
-  const frame = capturedFrameRect(hwnd, captured.source, region, captured) ?? region;
+  // the rect, as before. The shape is the frame's own size: the OCR scale rounds each side on its own, and
+  // on a short window that alone is past the 0.5 % the check allows (/code-review on #1085).
+  const frame = capturedFrameRect(hwnd, captured.source, region, captured.sourceSize ?? captured) ?? region;
   origin.x = frame.x;
   origin.y = frame.y;
 
-  // Scale factors: image may be downscaled, OCR bboxes are in image coords
+  // Scale factors: the image is scaled for OCR (`ocrReadScale`, usually up), OCR bboxes are in image coords
   const scaleX = frame.width / captured.width;
   const scaleY = frame.height / captured.height;
 
