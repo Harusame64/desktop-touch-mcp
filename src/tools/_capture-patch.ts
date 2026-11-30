@@ -29,7 +29,7 @@ export const CHANGED_BELOW = 0.85;
 
 export type PixelsAtPoint =
   | { changed: boolean; similarity: number }
-  | { unread: "no_ssim" | "patch_too_small" | "window_rect_unread" | "window_capture_failed" | "window_smaller" | "patch_outside_window" | "error" };
+  | { unread: "annotated" | "no_ssim" | "patch_too_small" | "window_rect_unread" | "window_capture_failed" | "window_smaller" | "patch_outside_window" | "error" };
 
 /**
  * The stored image's patch around `image` against the window's pixels at the same place now: the capture's origin
@@ -43,6 +43,8 @@ export async function pixelsAtPoint(
   hwnd: bigint,
 ): Promise<PixelsAtPoint> {
   try {
+    // A Set-of-Marks image carries the drawn marks: its pixels are not the window's (public #1070, SoM element click).
+    if (space.marks) return { unread: "annotated" };
     if (!nativeEngine?.computeSsimResidual) return { unread: "no_ssim" };
 
     // The stored patch, clamped to the image.

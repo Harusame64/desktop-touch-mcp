@@ -126,7 +126,7 @@ export const screenshotSchema = {
       "  'meta'  — window title + screen region only (~20 tok/window, cheapest)\n" +
       "  'text'  — UIA element tree as JSON with text values (~100-300 tok/window, no image)\n" +
       "  'image' — actual screenshot pixels. Returns a cheap by-ref resource_link by default (no inline base64); pass confirmImage=true to ALSO embed the inline image.\n" +
-      "  'som'   — Set-of-Marks elements + annotated image (bypasses UIA entirely). Returns the OCR elements[] plus a cheap by-ref resource_link by default (no inline base64); pass confirmImage=true to ALSO embed the annotated bitmap.\n" +
+      "  'som'   — Set-of-Marks elements + annotated image (bypasses UIA entirely). Returns the OCR elements[] plus a cheap by-ref resource_link by default (no inline base64); pass confirmImage=true to ALSO embed the annotated bitmap. Its captureId lets mouse_click({captureId, element}) click an element by its number, following the window if it moved.\n" +
       "  'ocr'   — Windows OCR words with screen-pixel clickAt coords (Phase 4: absorbs former screenshot_ocr). " +
       "Use when UIA returns no actionable elements (WinUI3 custom-drawn UIs, game overlays, PDF viewers). " +
       "Note: detail='text' auto-falls back to OCR via ocrFallback='auto'; choose detail='ocr' only when forcing OCR unconditionally."
@@ -525,6 +525,46 @@ export const screenshotHandler = async (args: {
       const somResult = await runSomPipeline(resolvedTitle, targetHwnd, ocrLanguage, 2, preprocessPolicy, preprocessAdaptive);
       const somLangWarning = ocrLanguageWarning(ocrLanguage); // internal #357 (gate 2 on #961)
       if (somLangWarning !== null) screenshotWarnings.push(somLangWarning);
+      // ADR-026 §3: persist the annotated SoM bitmap + return a by-ref link by
+      // default; confirmImage additionally inlines it. elements[] stay cheap text
+      // (AC7: SoM kept). Never silent-empty — when som rendered, a ref is always
+      // attached (R6 degrade falls back to inline + warning).
+      // Public #1070: saved with the window and each element's centre, so mouse_click({captureId, element}) can click
+      // an element by its number and follow the window if it moved since.
+      let somBlocks: ToolResult["content"] = [];
+      let somCaptureId: string | undefined;
+      let somWarning: string | undefined;
+      if (somResult.somImage) {
+        const dims = pngDimensions(somResult.somImage.base64) ?? { width: 0, height: 0 };
+        const origin = somResult.origin;
+        const hwndStr = somResult.resolvedHwnd;
+        // The rect read with the origin, before the OCR: one read after it would make a window that moved during the
+        // read look as if it had not (/code-review on #1089).
+        const rect = somResult.windowRect ?? null;
+        const ident = hwndStr !== undefined ? windowIdentityFor(hwndStr) : null;
+        const geometry = origin ? {
+          origin,
+          scale: 1,
+          ...(hwndStr !== undefined && {
+            window: { hwnd: hwndStr, title: somResult.resolvedWindowTitle, rect, ...(ident && { pid: ident.pid, processStartTimeMs: ident.processStartTimeMs }) },
+          }),
+          marks: somResult.elements.map((el) => ({ id: el.id, x: el.clickAt.x - origin.x, y: el.clickAt.y - origin.y })),
+        } : undefined;
+        const built = buildImageBlocks({
+          base64: somResult.somImage.base64,
+          mimeType: somResult.somImage.mimeType,
+          width: dims.width,
+          height: dims.height,
+          wantInline: confirmImage,
+          meta: { tag: somResult.resolvedWindowTitle, ...(geometry && { geometry }) },
+          describe: (i) =>
+            `Set-of-Marks annotated bitmap ${i.width}×${i.height} (${i.bytes} bytes). ` +
+            `Open only if you need to see the marks — the elements[] above already carry IDs and clickAt coords.`,
+        });
+        somBlocks = built.blocks;
+        somWarning = built.warning;
+        if (geometry) somCaptureId = built.captureId;
+      }
       const content: ToolResult["content"] = [
         {
           type: "text" as const,
@@ -532,6 +572,7 @@ export const screenshotHandler = async (args: {
             {
               window: somResult.resolvedWindowTitle,
               detail: "som",
+              ...(somCaptureId !== undefined && { captureId: somCaptureId }),
               elements: somResult.elements,
               preprocessScale: somResult.preprocessScale,
               ...(screenshotWarnings.length > 0 ? { hints: { warnings: screenshotWarnings } } : {}),
@@ -540,28 +581,9 @@ export const screenshotHandler = async (args: {
             2
           ),
         },
+        ...somBlocks,
       ];
-
-      // ADR-026 §3: persist the annotated SoM bitmap + return a by-ref link by
-      // default; confirmImage additionally inlines it. elements[] above stay
-      // cheap text (AC7: SoM kept). Never silent-empty — when som rendered, a ref
-      // is always attached (R6 degrade falls back to inline + warning).
-      if (somResult.somImage) {
-        const dims = pngDimensions(somResult.somImage.base64) ?? { width: 0, height: 0 };
-        const { blocks, warning } = buildImageBlocks({
-          base64: somResult.somImage.base64,
-          mimeType: somResult.somImage.mimeType,
-          width: dims.width,
-          height: dims.height,
-          wantInline: confirmImage,
-          meta: { tag: somResult.resolvedWindowTitle },
-          describe: (i) =>
-            `Set-of-Marks annotated bitmap ${i.width}×${i.height} (${i.bytes} bytes). ` +
-            `Open only if you need to see the marks — the elements[] above already carry IDs and clickAt coords.`,
-        });
-        content.push(...blocks);
-        if (warning) content.push({ type: "text" as const, text: JSON.stringify({ hints: { warnings: [warning] } }) });
-      }
+      if (somWarning) content.push({ type: "text" as const, text: JSON.stringify({ hints: { warnings: [somWarning] } }) });
 
       return { content };
     }

@@ -66,6 +66,12 @@ export interface CaptureGeometry {
   cropSize?: { width: number; height: number };
   /** The capture was made grey: a click compares the window now in grey too (#1078). */
   grayscale?: true;
+  /**
+   * A Set-of-Marks image: the numbered elements' centres in image pixels, so a click can name an element by its
+   * number (mouse_click({captureId, element})). Its pixels carry the drawn marks, so they are not compared with the
+   * window's (capture.atPoint is unread: "annotated").
+   */
+  marks?: Array<{ id: number; x: number; y: number }>;
 }
 
 export interface PersistedCapture {

@@ -181,6 +181,36 @@ beforeEach(() => {
   mockFg.mockReturnValue(null);
 });
 
+describe("mouse_click with a SoM capture's element (public #1070)", () => {
+  const som = () => capture({ origin: { x: 100, y: 200 }, scale: 1, marks: [{ id: 1, x: 35, y: 20 }, { id: 2, x: 35, y: 60 }] });
+
+  it("clicks the element's centre by its number", async () => {
+    const id = som();
+    const r = reply(await mouseClickHandler({ ...CLICK, captureId: id, element: 2 } as never));
+    expect(mockMove).toHaveBeenCalledWith(135, 260, 0);
+    expect(r.capture.element).toBe(2);
+    expect(r.capture.image).toEqual({ x: 35, y: 60 });
+  });
+
+  it("says the point was not compared with the window (the image carries the marks)", async () => {
+    vi.mocked(patch.pixelsAtPoint).mockResolvedValue({ unread: "annotated" });
+    const r = reply(await mouseClickHandler({ ...CLICK, verifyDelivery: true, captureId: som(), element: 1 } as never));
+    expect(r.capture.atPoint).toEqual({ unread: "annotated" });
+    expect(r.hints.warnings.some((w: string) => w.startsWith("The point was not compared with the window now"))).toBe(true);
+  });
+
+  it("refuses an element the capture does not have, a capture without elements, and element without captureId or with x/y", async () => {
+    const id = som();
+    expect(reply(await mouseClickHandler({ ...CLICK, captureId: id, element: 9 } as never)).code).toBe("InvalidArgs");
+    expect(reply(await mouseClickHandler({ ...CLICK, captureId: capture(), element: 1 } as never)).code).toBe("InvalidArgs");
+    expect(reply(await mouseClickHandler({ ...CLICK, element: 1 } as never)).code).toBe("InvalidArgs");
+    expect(reply(await mouseClickHandler({ ...CLICK, captureId: id, element: 1, x: 1, y: 2 } as never)).code).toBe("InvalidArgs");
+    expect(reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: "Start", element: 1 } as never)).code).toBe("InvalidArgs");
+    expect(reply(await mouseClickHandler({ ...CLICK, captureId: id, element: 1, fixId: "fix-x" } as never)).code).toBe("InvalidArgs");
+    expect(mockClick).not.toHaveBeenCalled();
+  });
+});
+
 describe("mouse_click with a captureId", () => {
   it("places the image pixel from the capture's origin and scale", async () => {
     const id = capture();
@@ -225,6 +255,8 @@ describe("mouse_click with a captureId", () => {
       windowResized: { from: { width: 800, height: 600 }, to: { width: 1000, height: 700 } },
       corrected: true,
     });
+    // win2 on #1089: Ruffle's stage scaled with the window and the click pressed nothing; ok:true alone read as a hit.
+    expect(r.hints.warnings.some((w: string) => w.startsWith("The window was resized since the capture"))).toBe(true);
   });
 
   it("does not add the title snapshot's offset on top of the capture's own", async () => {
