@@ -3281,6 +3281,25 @@ const UIA_BLIND_MIN_ELEMENTS = 5;
 const UIA_BLIND_PANE_AREA_RATIO = 0.9;
 
 /**
+ * The elements of the system title bar: each `TitleBar` element and the subtree under it (walk order, deeper
+ * depth), i.e. its system menu and the minimise / maximise / close buttons. They are drawn by Windows for every
+ * window with a standard caption, so they say nothing about whether UIA can see the window's content. Ruffle 0.8.0
+ * reads as exactly these six and nothing else, and that was 6 ≥ 5, "not blind", so discover never ran OCR on it
+ * (win2, internal dev/w-ocr-text-click-ruffle 570927ab). Notepad has the same six plus 20 of its own. A
+ * self-drawn caption (Chrome, WinUI Explorer) has no TitleBar element and is not touched.
+ */
+function titleBarChrome(elements: UiElement[]): Set<UiElement> {
+  const chrome = new Set<UiElement>();
+  let titleDepth: number | null = null;
+  for (const el of elements) {
+    if (titleDepth !== null && el.depth > titleDepth) { chrome.add(el); continue; }
+    titleDepth = null;
+    if (el.controlType === "TitleBar") { chrome.add(el); titleDepth = el.depth; }
+  }
+  return chrome;
+}
+
+/**
  * Inspect a `UiElementsResult` and determine whether the window is "UIA-Blind"
  * (i.e. UIA tree is too sparse to be useful — likely a game, RDP session, or
  * app using a custom non-accessible renderer).
@@ -3313,8 +3332,11 @@ export function detectUiaBlind(
     return { blind: false, undecided: "truncated_tree" };
   }
 
+  // The system title bar is not the window's content (see titleBarChrome).
+  const chrome = titleBarChrome(result.elements);
+
   // Condition A: total element count is critically low
-  if (result.elementCount < UIA_BLIND_MIN_ELEMENTS) {
+  if (result.elementCount - chrome.size < UIA_BLIND_MIN_ELEMENTS) {
     return { blind: true, reason: "too-few-elements" };
   }
 
@@ -3337,6 +3359,7 @@ export function detectUiaBlind(
         const otherActionable = result.elements.filter(
           (el) =>
             el !== giantPane &&
+            !chrome.has(el) &&
             el.boundingRect != null &&
             el.boundingRect.width >= 4 &&
             el.boundingRect.height >= 4 &&
