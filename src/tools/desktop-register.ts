@@ -838,7 +838,7 @@ const uiaClientSchema = z.enum(["default", "classic"]).optional().describe(
 export const desktopSeeSchema = {
   target:      targetSchema.describe("Target window (windowTitle / hwnd) or browser tab (tabId). Omit for foreground window."),
   view:        z.enum(["action", "explore", "debug"]).optional().describe("action (default, ≤20 entities), explore (≤50), debug (includes raw rect)"),
-  query:       z.string().optional().describe("Filter entities by their own name (case-insensitive substring). The words added to tell same-named browser controls apart (`Delete — Alpha`, `(1 of 2)`) are not matched. A Word page also matches by the text visible on it, which is not returned"),
+  query:       z.string().optional().describe("Filter entities by their own name (case-insensitive substring). The words added to tell same-named browser controls apart (`Delete — Alpha`, `(1 of 2)`) are not matched. A Word page also matches by the text visible on it, which is not returned. A label read by OCR (sources 'ocr') is matched as mouse_click({text}) folds it (width, case, spaces, dashes, the OCR's o/0, l/1/i), and labels that are the query as a whole are listed first"),
   maxEntities: z.number().int().min(1).max(200).optional().describe("Override entity count limit"),
   debug:       coercedBoolean().optional().describe("Include raw screen coordinates in response (debug only — never relay to end-users)"),
   uiaClient:   uiaClientSchema,

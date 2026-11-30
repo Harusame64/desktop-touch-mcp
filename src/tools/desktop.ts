@@ -1,3 +1,4 @@
+import { foldLabel, foldConfusable } from "./_text-match.js";
 import { randomUUID } from "node:crypto";
 import type { Rect, UiEntityCandidate } from "../engine/vision-gpu/types.js";
 import type {
@@ -40,6 +41,30 @@ export function entityMatchesQuery(e: UiEntity, q: string): boolean {
     : ctx && e.label?.endsWith(` ${ctx}`) ? e.label.slice(0, -(ctx.length + 1))
     : e.label;
   return !!(own?.toLowerCase().includes(q) || e.locator?.uia?.visibleText?.toLowerCase().includes(q));
+}
+
+/** Whether the entity was read by OCR (this read, or a replay of one). */
+function isOcrEntity(e: UiEntity): boolean {
+  return e.sources.some((s) => s === "ocr" || s === "visual_gpu");
+}
+
+/**
+ * A label read by OCR, matched as mouse_click({text}) folds it (public #1087): width, case, spaces, dashes, and the
+ * OCR's o/0, l/1/i and ー/・, so "S t a r t" and "Ｓｔａｒｔ" are found by "Start" and "St0p" by "Stop". Listing only:
+ * the caller picks from the list and acts by lease, so a looser match here clicks nothing on its own.
+ */
+export function ocrLabelMatchesQuery(e: UiEntity, query: string): boolean {
+  if (!isOcrEntity(e) || !e.label) return false;
+  const q = foldConfusable(query);
+  return q !== "" && foldConfusable(e.label).includes(q);
+}
+
+/** 0: an OCR label that is the query as a whole; 1: equal but for the OCR's misreads; 2: anything else. */
+export function ocrMatchRank(e: UiEntity, query: string): number {
+  if (!isOcrEntity(e) || !e.label) return 2;
+  if (foldLabel(e.label) === foldLabel(query)) return 0;
+  if (foldConfusable(e.label) === foldConfusable(query)) return 1;
+  return 2;
 }
 
 export type { ViewConstraints, EntityCapabilities };
@@ -731,10 +756,18 @@ export class DesktopFacade {
     // the lane warnings already say it (gate 2).
     let queryFoundNothing = false;
     if (input.query) {
-      const q = input.query.toLowerCase();
+      const query = input.query;
+      const q = query.toLowerCase();
       const read = resolved.length;
       // internal #217 part 2 — a Word page body also by the lines visible on it; its label is its name.
-      resolved = resolved.filter((e) => entityMatchesQuery(e, q));
+      resolved = resolved.filter((e) => entityMatchesQuery(e, q) || ocrLabelMatchesQuery(e, query));
+      // A label read by OCR that is the query as a whole comes first, then one equal but for the OCR's misreads, then
+      // the rest in their order: the cap keeps the whole matches, and the first one is not a sentence that contains
+      // the word ("Press Start to begin", public #1087).
+      resolved = resolved
+        .map((e, i) => ({ e, i, rank: ocrMatchRank(e, query) }))
+        .sort((a, b) => (a.rank - b.rank) || (a.i - b.i))
+        .map(({ e }) => e);
       queryFoundNothing = read > 0 && resolved.length === 0;
     }
 

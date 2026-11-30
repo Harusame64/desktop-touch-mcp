@@ -22,6 +22,7 @@
  *                             (desktop-register.ts `unusableHandleRefusal`, internal #295)
  */
 
+import { labelsOf } from "../_text-match.js";
 import type { Rect, UiEntityCandidate } from "../../engine/vision-gpu/types.js";
 import { parseTargetHwnd, type TargetSpec } from "../../engine/world-graph/session-registry.js";
 import type { ProviderResult } from "../../engine/world-graph/candidate-ingress.js";
@@ -77,7 +78,10 @@ export async function fetchOcrCandidates(
       return probeLane("ocr", "read", read, { candidates: [], warnings: [...hwndWarnings, "ocr_attempted_empty"] });
     }
 
-    const candidates: UiEntityCandidate[] = somResult.elements.map((el): UiEntityCandidate => ({
+    // The elements, plus the word spans the element pass joined when they stand apart like separate controls ([OK]
+    // [Cancel] read as one element "OK Cancel"): the same labels mouse_click({text}) matches (public #1087).
+    const labels = labelsOf(somResult);
+    const candidates: UiEntityCandidate[] = labels.map((el): UiEntityCandidate => ({
       source: "ocr",
       target: { kind: "window", id: targetId },
       // ADR-029: the handle the capture actually resolved, so the viewport gate
@@ -100,7 +104,7 @@ export async function fetchOcrCandidates(
     // Fire-and-forget: adapter has its own debounce; errors never block OCR return.
     try {
       const adapter = getOcrVisualAdapter(target);
-      void adapter.pollOnce(target, dictionary, somResult.elements, somResult.resolvedHwnd).catch(() => {
+      void adapter.pollOnce(target, dictionary, labels, somResult.resolvedHwnd).catch(() => {
         /* adapter logs its own errors; never block the OCR return */
       });
     } catch (err) {
