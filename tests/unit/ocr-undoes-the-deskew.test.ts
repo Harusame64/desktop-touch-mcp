@@ -25,7 +25,9 @@ vi.mock("node:child_process", async (importOriginal) => {
         write: () => true,
         end: () => {
           queueMicrotask(() => {
-            child.stdout.emit("data", Buffer.from(exeOutput.value, "utf8"));
+            // Sent in 7-byte chunks, so multibyte characters are split across them, as on a real pipe.
+            const bytes = Buffer.from(exeOutput.value, "utf8");
+            for (let i = 0; i < bytes.length; i += 7) child.stdout.emit("data", bytes.subarray(i, i + 7));
             child.emit("close", 0);
           });
         },
@@ -164,6 +166,11 @@ describe("OCR rects are rotated back by the engine's deskew angle", () => {
       exeOutput.value = JSON.stringify({ language: "ja", textAngle: 1.6, ...size, words: [word(70, 298)] });
       expect((await runOcr(PNG, "ja")).deskew).toBeUndefined();
     }
+  });
+
+  it("Japanese text split across pipe chunks comes back whole (/code-review on #1085)", async () => {
+    exeOutput.value = JSON.stringify({ language: "ja", words: [{ text: "ファイル 保存", bbox: { x: 1, y: 2, width: 3, height: 4 } }] });
+    expect((await runOcr(PNG, "ja"))[0]!.text).toBe("ファイル 保存");
   });
 
   it("an older win-ocr.exe that sends no angle, a null one, or -0 gives no deskew", async () => {

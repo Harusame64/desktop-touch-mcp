@@ -88,13 +88,16 @@ async function runOcrExe(pngBytes: Buffer, language: string, timeoutMs: number):
       reject(new Error(`win-ocr.exe timed out after ${timeoutMs}ms`));
     }, timeoutMs);
 
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (d: Buffer) => { stdout += d.toString("utf8"); });
-    child.stderr.on("data", (d: Buffer) => { stderr += d.toString("utf8"); });
+    // Bytes are kept until the end and decoded once: a character split across two pipe chunks, decoded chunk by
+    // chunk, comes out as two U+FFFD (/code-review on #1085: a native-size read of a Japanese window crosses more).
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    child.stdout.on("data", (d: Buffer) => { stdoutChunks.push(d); });
+    child.stderr.on("data", (d: Buffer) => { stderrChunks.push(d); });
     child.on("close", (code) => {
       clearTimeout(timer);
-      const out = stdout.trim();
+      const out = Buffer.concat(stdoutChunks).toString("utf8").trim();
+      const stderr = Buffer.concat(stderrChunks).toString("utf8");
       if (!out && code !== 0) {
         reject(new Error(`win-ocr.exe exited ${String(code)}: ${stderr.slice(0, 400)}`));
       } else {
