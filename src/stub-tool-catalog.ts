@@ -1098,17 +1098,28 @@ export const STUB_TOOL_CATALOG: StubToolCatalogEntry[] = [
   },
   {
     "name": "mouse_click",
-    "description": "Click at screen coordinates. Normally pass windowTitle so the server auto-guards the click (verifies target identity, foreground, coordinate is inside the target rect) and returns post.perception without a confirmation screenshot. origin+scale from dotByDot=true screenshots are converted to screen coords before guarding; or pass the screenshot's captureId and its image pixels, and the server places them from that capture, following its window if it moved or resized (reply capture.windowMoved / windowResized). doubleClick:true for double-click; tripleClick:true for triple-click (selects a full line of text). Prefer click_element (UIA) for native apps, prefer browser_click for Chrome. Examples: mouse_click({windowTitle:'Notepad', x:200, y:150}) // guarded — post.perception.status='ok'. mouse_click({x:100, y:100}) // unguarded — post.perception.status='unguarded'. If a guard failure returns a suggestedFix, pass its fixId to approve the fix: mouse_click({fixId:'fix-...'}) // one-shot, expires in 15s. lensId is optional and only for advanced pinned-target workflows; omit it for normal use. Caveats: origin+scale are meaningful ONLY with dotByDot=true screenshot responses. hints.verifyDelivery:{status:'delivered'|'focus_only'|'unverifiable', reason} reports the post-click observation; the status is decided from three signals — focused-element shift, the element under the cursor changing between two readable reads, and window-foreground change — or from none of them firing. Win11 foreground refusal during the homing path (UIPI cross-elevation / admin-only target / call from a background process or service) returns code:'ForegroundRestricted' ok:false rather than landing the click on the wrong window — recover by switching to a tool that accepts windowTitle directly (click_element / desktop_act) — browser_* tools target by tabId/selector, not windowTitle. A window on another virtual desktop returns WindowOnOtherDesktop and nothing is sent — the user's desktop is not switched. MouseClickNotDelivered is reserved-only (false-positive risk is too high to emit a typed code), so degradation is expressed via the 'unverifiable' status, not a separate error.",
+    "description": "Click at screen coordinates. Normally pass windowTitle so the server auto-guards the click (verifies target identity, foreground, coordinate is inside the target rect) and returns post.perception without a confirmation screenshot. origin+scale from dotByDot=true screenshots are converted to screen coords before guarding; or pass the screenshot's captureId and its image pixels, and the server places them from that capture, following its window if it moved or resized (reply capture.windowMoved / windowResized); or pass text and windowTitle to click the label that reads so, read now by OCR, for windows UI Automation cannot see into (reply clickedText; TextNotFound / TextNotUnique click nothing and list what was read). doubleClick:true for double-click; tripleClick:true for triple-click (selects a full line of text). Prefer click_element (UIA) for native apps, prefer browser_click for Chrome. Examples: mouse_click({windowTitle:'Notepad', x:200, y:150}) // guarded — post.perception.status='ok'. mouse_click({x:100, y:100}) // unguarded — post.perception.status='unguarded'. mouse_click({windowTitle:'Ruffle', text:'Start'}) // the label 'Start', read now. If a guard failure returns a suggestedFix, pass its fixId to approve the fix: mouse_click({fixId:'fix-...'}) // one-shot, expires in 15s. lensId is optional and only for advanced pinned-target workflows; omit it for normal use. Caveats: origin+scale are meaningful ONLY with dotByDot=true screenshot responses. hints.verifyDelivery:{status:'delivered'|'focus_only'|'unverifiable', reason} reports the post-click observation; the status is decided from three signals — focused-element shift, the element under the cursor changing between two readable reads, and window-foreground change — or from none of them firing. Win11 foreground refusal during the homing path (UIPI cross-elevation / admin-only target / call from a background process or service) returns code:'ForegroundRestricted' ok:false rather than landing the click on the wrong window — recover by switching to a tool that accepts windowTitle directly (click_element / desktop_act) — browser_* tools target by tabId/selector, not windowTitle. A window on another virtual desktop returns WindowOnOtherDesktop and nothing is sent — the user's desktop is not switched. MouseClickNotDelivered is reserved-only (false-positive risk is too high to emit a typed code), so degradation is expressed via the 'unverifiable' status, not a separate error.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "x": {
-          "type": "number",
-          "description": "X coordinate. Screen-absolute by default. When 'origin' or 'captureId' is provided, treated as image-local (pixel position within the screenshot)."
+          "description": "X coordinate. Screen-absolute by default. When 'origin' or 'captureId' is provided, treated as image-local (pixel position within the screenshot). Required unless 'text' is given.",
+          "type": "number"
         },
         "y": {
-          "type": "number",
-          "description": "Y coordinate. Screen-absolute by default. When 'origin' or 'captureId' is provided, treated as image-local."
+          "description": "Y coordinate. Screen-absolute by default. When 'origin' or 'captureId' is provided, treated as image-local. Required unless 'text' is given.",
+          "type": "number"
+        },
+        "text": {
+          "description": "Click the label with this text, read now on the window (windowTitle or hwnd is required) by OCR: for windows UI Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole label must match, ignoring width, case, spaces, dashes and the OCR's o/0 and l/1/I: 'Start' does not match 'Press Start to begin'. Nothing near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: text and clickAt); call again with one of those texts. When several match, nothing is clicked and context.matches lists them; pass nth. Not with x/y, captureId, origin or fixId.",
+          "type": "string",
+          "minLength": 1
+        },
+        "nth": {
+          "description": "With text: which of several labels that read the same, 1-based in reading order (top to bottom, then left to right).",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
         },
         "captureId": {
           "description": "A screenshot's captureId (or its screenshot://by-ref/ uri). The coordinates are then pixels of that image, placed on screen from the capture's saved origin and scale, in the window it was taken of; if that window has moved or resized since, homing carries the point with the window's corner, and the reply's capture field gives the offset (windowMoved) and the new size (windowResized). Needs a capture whose reply gives an origin (dotByDot). Just before a click, the window's pixels around the point are compared with the capture's: capture.atPoint {changed, similarity} (or {unread: reason}) says whether they differ (contents scrolled or replaced since), and the click is made either way. It compares the window's own pixels, so a window covering the point is not seen. Not read with verifyDelivery:false or for a capture of a whole display. Not with origin or scale.",
@@ -1231,10 +1242,6 @@ export const STUB_TOOL_CATALOG: StubToolCatalogEntry[] = [
           }
         }
       },
-      "required": [
-        "x",
-        "y"
-      ],
       "$schema": "http://json-schema.org/draft-07/schema#"
     }
   },

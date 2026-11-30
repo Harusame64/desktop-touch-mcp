@@ -339,6 +339,8 @@ This eliminates a whole class of off-by-one and scale bugs. Without origin/scale
 
 Or pass the capture itself: `mouse_click(captureId=<capture.captureId>, x=640, y=300)` takes the `captureId` from the reply's `{"capture": …}` block and places the pixel from the origin and scale saved with it, so no copy of the origin can go stale. The click goes to the window the capture was of; if it moved or resized since, the point follows its corner, and the reply's `capture.windowMoved` gives the offset and `capture.windowResized` the new size. If the window's contents at the point changed since the capture (scrolled, a list reordered), `capture.atPoint.changed` is `true` and a warning asks for a new screenshot; the click is still made. A window that has closed since, or whose handle now names another window, is refused (`CaptureWindowGone`), and nothing is clicked.
 
+In a window UI Automation cannot see into (a game, a Flash/Ruffle movie, a canvas app), click a label by its text: `mouse_click(windowTitle="Ruffle", text="Start")` reads the window now by OCR and clicks the label that reads "Start" as a whole (`Press Start to begin` does not count). If nothing reads so, nothing is clicked and the reply lists what was read (`TextNotFound`, `context.read`): a stylised font may read as `STRRT`, and you can call again with that text. If several labels read so, pass `nth`.
+
 ---
 
 ## `screenshot` key parameters

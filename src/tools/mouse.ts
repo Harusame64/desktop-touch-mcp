@@ -27,6 +27,7 @@ import { coercedBoolean, coercedBooleanWithDefault } from "./_coerce.js";
 import { ok } from "./_types.js";
 import type { ToolResult } from "./_types.js";
 import { failWith, failCode, failArgs } from "./_errors.js";
+import { findTextOnWindow, type TextTarget, type TextCandidate } from "./_click-text.js";
 import { parseWindowHandle } from "../engine/aim.js";
 import { pixelsAtPoint } from "./_capture-patch.js";
 import { loadCaptureSpace, imagePointToScreen, captureWindowNow, type CaptureSpace, type CaptureWindowNow } from "./_capture-space.js";
@@ -449,16 +450,30 @@ const CLICK_AT_POINT_TEXT =
 const AT_POINT_CHANGED =
   "The window's pixels at the point differ from the capture's (capture.atPoint): what was clicked may not be what the " +
   "capture showed there. Take a new screenshot before the next click.";
+/** Public #1068 / #1070: click by the text on a window (src/tools/_click-text.ts). */
+export const CLICK_TEXT_TEXT =
+  "Click the label with this text, read now on the window (windowTitle or hwnd is required) by OCR: for windows UI " +
+  "Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole " +
+  "label must match, ignoring width, case, spaces, dashes and the OCR's o/0 and l/1/I: 'Start' does not match 'Press " +
+  "Start to begin'. Nothing near is guessed: when no label matches, nothing is clicked and the reply lists what was " +
+  "read (context.read: text and clickAt); call again with one of those texts. When several match, nothing is clicked " +
+  "and context.matches lists them; pass nth. Not with x/y, captureId, origin or fixId.";
+
 const captureIdParam = z.string().min(1).optional().describe(CAPTURE_ID_TEXT + CLICK_AT_POINT_TEXT + " Not with origin or scale.");
 const dragCaptureIdParam = z.string().min(1).optional().describe(CAPTURE_ID_TEXT + " Both ends are pixels of that image.");
 
 export const mouseClickSchema = {
-  x: z.coerce.number().describe(
+  x: z.coerce.number().optional().describe(
     "X coordinate. Screen-absolute by default. When 'origin' or 'captureId' is provided, treated as image-local " +
-    "(pixel position within the screenshot)."
+    "(pixel position within the screenshot). Required unless 'text' is given."
   ),
-  y: z.coerce.number().describe(
-    "Y coordinate. Screen-absolute by default. When 'origin' or 'captureId' is provided, treated as image-local."
+  y: z.coerce.number().optional().describe(
+    "Y coordinate. Screen-absolute by default. When 'origin' or 'captureId' is provided, treated as image-local. " +
+    "Required unless 'text' is given."
+  ),
+  text: z.string().min(1).optional().describe(CLICK_TEXT_TEXT),
+  nth: z.coerce.number().int().positive().optional().describe(
+    "With text: which of several labels that read the same, 1-based in reading order (top to bottom, then left to right)."
   ),
   captureId: captureIdParam,
   origin: z
@@ -667,11 +682,35 @@ function captureCorrection(
   };
 }
 
+/** mouse_click({text}) found no one label to click: say what was read, so the caller can choose. */
+function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: string, win: { hwnd: bigint; title: string }): ToolResult {
+  const where = `window "${win.title}" (hwnd ${win.hwnd})`;
+  const brief = (c: TextCandidate) => ({ text: c.text, clickAt: c.clickAt });
+  if (found.kind === "none") {
+    return failWith(
+      new Error(`TextNotFound: no label on ${where} reads ${JSON.stringify(text)} as a whole (${found.read.length} label(s) read). Nothing was clicked.`),
+      "mouse_click",
+      { text, hwnd: String(win.hwnd), read: found.read.map(brief) },
+    );
+  }
+  if (found.kind === "nth_out_of_range") {
+    return failCode("InvalidArgs",
+      `mouse_click: Nothing was clicked: nth ${found.nth} of ${found.matches.length} label(s) reading ${JSON.stringify(text)} on ${where}.`,
+      { context: { text, nth: found.nth, matches: found.matches.map(brief) } });
+  }
+  return failWith(
+    new Error(`TextNotUnique: ${found.matches.length} labels on ${where} read ${JSON.stringify(text)}. Nothing was clicked.`),
+    "mouse_click",
+    { text, hwnd: String(win.hwnd), matches: found.matches.map(brief) },
+  );
+}
+
 export const mouseClickHandler = async ({
-  x: xIn, y: yIn, origin, scale, captureId, button, doubleClick, tripleClick, speed, homing, windowTitle: windowTitleIn, elementName, elementId,
+  x: xIn, y: yIn, text, nth, origin, scale, captureId, button, doubleClick, tripleClick, speed, homing, windowTitle: windowTitleIn, elementName, elementId,
   forceFocus: forceFocusArg, trackFocus, settleMs, verifyDelivery: verifyDeliveryArg, lensId, fixId, hwnd: hwndIn,
 }: {
-  x: number; y: number;
+  x?: number; y?: number;
+  text?: string; nth?: number;
   origin?: { x: number; y: number };
   scale?: number;
   captureId?: string;
@@ -687,8 +726,20 @@ export const mouseClickHandler = async ({
   const force = forceFocusArg ?? (process.env.DESKTOP_TOUCH_FORCE_FOCUS === "1");
 
   // fixId path: resolve the suggested fix and override args
-  let x = xIn, y = yIn, windowTitle = windowTitleIn;
+  let x = xIn ?? Number.NaN, y = yIn ?? Number.NaN, windowTitle = windowTitleIn;
   const hwnd = hwndIn;
+  if (text !== undefined) {
+    if (xIn !== undefined || yIn !== undefined || captureId !== undefined || origin !== undefined || fixId !== undefined) {
+      return failArgs("text finds the point itself: pass it without x/y, captureId, origin or fixId.", "mouse_click");
+    }
+    if (windowTitle === undefined && hwnd === undefined) {
+      return failArgs("text is read on a window: pass windowTitle or hwnd with it.", "mouse_click");
+    }
+  } else if (nth !== undefined) {
+    return failArgs("nth picks among labels found by text: pass text with it.", "mouse_click");
+  } else if (xIn === undefined || yIn === undefined) {
+    return failArgs("x and y are required (or text, to click a label read on the window).", "mouse_click");
+  }
   if (fixId) {
     const { resolveFix, consumeFix } = await import("../engine/perception/suggested-fix-store.js");
     const fix = resolveFix(fixId);
@@ -733,6 +784,16 @@ export const mouseClickHandler = async ({
     const resolvedWin = !fixId && fromCapture?.pinned === undefined ? await resolveWindowTarget({ hwnd, windowTitle }) : null;
     const effectiveTitle = fromCapture?.title ?? resolvedWin?.title ?? windowTitle;
 
+    // Public #1068 / #1070: the label with this text, read now on that window.
+    let byText: { text: string; read: string; nth: number; of: number } | undefined;
+    if (text !== undefined) {
+      if (!resolvedWin) return failWith(`WindowNotFound: no window for ${hwnd !== undefined ? `hwnd ${hwnd}` : JSON.stringify(windowTitle)}`, "mouse_click");
+      const found = await findTextOnWindow(resolvedWin.hwnd, resolvedWin.title, text, nth);
+      if (found.kind !== "one") return textNotClicked(found, text, resolvedWin);
+      x = found.target.clickAt.x; y = found.target.clickAt.y;
+      byText = { text, read: found.target.text, nth: found.nth, of: found.of };
+    }
+
     // Step 1: Image-local → screen conversion.
     // When origin is given, (x,y) are image-local; convert using scale factor.
     let screenX = x, screenY = y;
@@ -760,8 +821,9 @@ export const mouseClickHandler = async ({
     if (homing) {
       const result = await applyHoming(
         screenX, screenY, effectiveTitle, elementName, elementId, force,
-        fromCapture?.pinned ?? (hwnd !== undefined ? resolvedWin?.hwnd : undefined),
-        fromCapture ? { focusOnly: true } : undefined,
+        fromCapture?.pinned ?? (hwnd !== undefined || byText ? resolvedWin?.hwnd : undefined),
+        // A point read now (a capture's, placed now; a label read now) is not moved by the window cache's delta.
+        fromCapture || byText ? { focusOnly: true } : undefined,
       );
       if (result.offDesktop) return offDesktopFailure("mouse_click", result.offDesktop, { lensId });
       tx = result.x; ty = result.y;
@@ -973,6 +1035,7 @@ export const mouseClickHandler = async ({
 
     return ok({
       ok: true, action, button, at: { x: tx, y: ty },
+      ...(byText && { clickedText: byText }),
       ...(captureReport && { capture: captureReport.report }),
       ...(conversionNotes.length && { conversion: conversionNotes.join("; ") }),
       ...(filteredNotes.length && { homing: filteredNotes.join(", ") }),
@@ -2419,7 +2482,7 @@ export function registerMouseTools(server: McpServer): void {
   // (memory: feedback_disable_via_entry_block.md)
   server.tool(
     "mouse_click",
-    "Click at screen coordinates. Normally pass windowTitle so the server auto-guards the click (verifies target identity, foreground, coordinate is inside the target rect) and returns post.perception without a confirmation screenshot. origin+scale from dotByDot=true screenshots are converted to screen coords before guarding; or pass the screenshot's captureId and its image pixels, and the server places them from that capture, following its window if it moved or resized (reply capture.windowMoved / windowResized). doubleClick:true for double-click; tripleClick:true for triple-click (selects a full line of text). Prefer click_element (UIA) for native apps, prefer browser_click for Chrome. Examples: mouse_click({windowTitle:'Notepad', x:200, y:150}) // guarded — post.perception.status='ok'. mouse_click({x:100, y:100}) // unguarded — post.perception.status='unguarded'. If a guard failure returns a suggestedFix, pass its fixId to approve the fix: mouse_click({fixId:'fix-...'}) // one-shot, expires in 15s. lensId is optional and only for advanced pinned-target workflows; omit it for normal use. Caveats: origin+scale are meaningful ONLY with dotByDot=true screenshot responses. hints.verifyDelivery:{status:'delivered'|'focus_only'|'unverifiable', reason} reports the post-click observation; the status is decided from three signals — focused-element shift, the element under the cursor changing between two readable reads, and window-foreground change — or from none of them firing. Win11 foreground refusal during the homing path (UIPI cross-elevation / admin-only target / call from a background process or service) returns code:'ForegroundRestricted' ok:false rather than landing the click on the wrong window — recover by switching to a tool that accepts windowTitle directly (click_element / desktop_act) — browser_* tools target by tabId/selector, not windowTitle. A window on another virtual desktop returns WindowOnOtherDesktop and nothing is sent — the user's desktop is not switched. MouseClickNotDelivered is reserved-only (false-positive risk is too high to emit a typed code), so degradation is expressed via the 'unverifiable' status, not a separate error.",
+    "Click at screen coordinates. Normally pass windowTitle so the server auto-guards the click (verifies target identity, foreground, coordinate is inside the target rect) and returns post.perception without a confirmation screenshot. origin+scale from dotByDot=true screenshots are converted to screen coords before guarding; or pass the screenshot's captureId and its image pixels, and the server places them from that capture, following its window if it moved or resized (reply capture.windowMoved / windowResized); or pass text and windowTitle to click the label that reads so, read now by OCR, for windows UI Automation cannot see into (reply clickedText; TextNotFound / TextNotUnique click nothing and list what was read). doubleClick:true for double-click; tripleClick:true for triple-click (selects a full line of text). Prefer click_element (UIA) for native apps, prefer browser_click for Chrome. Examples: mouse_click({windowTitle:'Notepad', x:200, y:150}) // guarded — post.perception.status='ok'. mouse_click({x:100, y:100}) // unguarded — post.perception.status='unguarded'. mouse_click({windowTitle:'Ruffle', text:'Start'}) // the label 'Start', read now. If a guard failure returns a suggestedFix, pass its fixId to approve the fix: mouse_click({fixId:'fix-...'}) // one-shot, expires in 15s. lensId is optional and only for advanced pinned-target workflows; omit it for normal use. Caveats: origin+scale are meaningful ONLY with dotByDot=true screenshot responses. hints.verifyDelivery:{status:'delivered'|'focus_only'|'unverifiable', reason} reports the post-click observation; the status is decided from three signals — focused-element shift, the element under the cursor changing between two readable reads, and window-foreground change — or from none of them firing. Win11 foreground refusal during the homing path (UIPI cross-elevation / admin-only target / call from a background process or service) returns code:'ForegroundRestricted' ok:false rather than landing the click on the wrong window — recover by switching to a tool that accepts windowTitle directly (click_element / desktop_act) — browser_* tools target by tabId/selector, not windowTitle. A window on another virtual desktop returns WindowOnOtherDesktop and nothing is sent — the user's desktop is not switched. MouseClickNotDelivered is reserved-only (false-positive risk is too high to emit a typed code), so degradation is expressed via the 'unverifiable' status, not a separate error.",
     mouseClickRegistrationSchema,
     mouseClickRegistrationHandler as typeof mouseClickHandler
   );

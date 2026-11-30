@@ -442,6 +442,12 @@ The cache is refreshed automatically by `screenshot` / `desktop_discover` / `foc
 - Refused before anything is clicked: `CaptureWindowGone` (the window was closed, or its handle now names a window of another process or a restarted one), `CaptureWindowMinimized` (still minimized when the click would be made: `homing:false`, or restoring was refused), `CaptureNotFound` (pruned or mistyped), `CaptureHasNoOrigin` (the capture's reply gave no origin: take it with `dotByDot:true`), and `InvalidArgs` for a pixel outside the image, `captureId` with `origin` or `scale`, or, for a window capture, an `hwnd` that is not the capture's window. A `windowTitle` that names another window, and `elementName` / `elementId`, are not used and are reported in `hints.warnings`; `narrate:'rich'` withholds its diff (`capture_target_unknown`).
 - A display or full-screen capture has no window: its pixels are placed from its origin alone.
 
+**Clicking by text (`text`, public #1068 / #1070):** `mouse_click({windowTitle | hwnd, text, nth?})` reads the window now by OCR (the pipeline discover's OCR lane uses) and clicks the label that reads `text`. It is for windows UI Automation cannot see into (games, Flash/Ruffle, canvas apps); a control UIA can see is clicked by `click_element`.
+- The whole label must match. Width, case, spaces, dashes and the OCR's o/0 and l/1/I are ignored on both sides, so `Start` matches `Ｓｔａｒｔ` and `S t a r t` but not `Press Start to begin`.
+- Nothing near is guessed. When no label matches, nothing is clicked and `TextNotFound` lists every label read (`context.read`: text and clickAt): stylised fonts read as `STRRT` or `Sta`, and the caller can call again with the text that was read. When several match, nothing is clicked and `TextNotUnique` lists them (`context.matches`); `nth` (1-based, top to bottom then left to right) picks one.
+- The reply carries `clickedText: {text, read, nth, of}`. The point is read now, so the window cache's offset is not applied; the window is brought forward by handle as with `captureId`.
+- Not with `x`/`y`, `captureId`, `origin` or `fixId`. One OCR read costs about 0.3–0.5 s.
+
 #### `mouse_drag`
 Drag (startX,startY) → (endX,endY). When homing is active, the end-point gets the same delta as the start. With `captureId`, both ends are pixels of that capture (reply `capture.from` / `capture.to`). Both endpoints are guarded; cross-window / desktop drags are blocked unless `allowCrossWindowDrag:true`.
 
