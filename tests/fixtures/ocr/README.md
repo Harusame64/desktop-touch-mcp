@@ -28,6 +28,7 @@ OCR 品質の回帰を数えるための golden fixture。`tests/integration/ocr
      --window-size=900,640
    ```
 
+   **ゲストの Edge が他に開いていない状態で起動する**（起動済みのゲストに渡すと `--window-size` が効かず、大きさが変わる。win2, 2026-12-01）。
    窓のタイトルは `desktop-touch OCR golden`（ゲストなので ` - [ゲスト]` が付く）。**`--guest` は外さない**: 使い捨ての
    `--user-data-dir` だけだと、Edge が Windows の Microsoft アカウントで自動サインインして同期を始めた台がある（win2, 2026-11-12）。
 
