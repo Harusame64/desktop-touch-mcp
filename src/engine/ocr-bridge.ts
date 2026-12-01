@@ -335,18 +335,27 @@ export function detectOcrLanguage(): string {
 /** The environment variable that sets the OCR language (BCP-47, e.g. "en-US" or "en"). */
 export const OCR_LANGUAGE_ENV = "DESKTOP_TOUCH_OCR_LANG";
 
-/** DESKTOP_TOUCH_OCR_LANG when it is set to something shaped like a BCP-47 tag, else undefined. */
+/**
+ * DESKTOP_TOUCH_OCR_LANG when it is a well-formed BCP-47 tag, canonicalised; else undefined. Checked here, before any
+ * read, with the runtime's own BCP-47 parser: a tag Windows would refuse ("en-US-US") never reaches win-ocr, so no
+ * read fails on it and nothing is decided from a failure (/code-review on #1106).
+ */
 function configuredOcrLanguage(): string | undefined {
   const raw = process.env[OCR_LANGUAGE_ENV]?.trim();
-  return raw && /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(raw) ? raw : undefined;
+  if (!raw) return undefined;
+  try {
+    return Intl.getCanonicalLocales(raw)[0];
+  } catch {
+    return undefined;
+  }
 }
 
 /** Languages asked for by DESKTOP_TOUCH_OCR_LANG that an OCR read with another engine (no pack installed). */
 const ocrLanguageMissing = new Set<string>();
 
 /**
- * While DESKTOP_TOUCH_OCR_LANG is set but not in use — not a language tag, refused by Windows, or with no OCR pack
- * installed — the reason, for every OCR reply to carry; null otherwise. Said on every reply rather than once: a
+ * While DESKTOP_TOUCH_OCR_LANG is set but not in use — not a well-formed language tag, or with no OCR pack installed
+ * (an OCR with it was read by another language's engine) — the reason, for every OCR reply to carry; null otherwise. Said on every reply rather than once: a
  * setting that is silently not in effect is the failure this switch exists to prevent (win2 and /code-review on #1106).
  */
 export function ocrLanguageConfigNotice(): string | null {
@@ -355,10 +364,10 @@ export function ocrLanguageConfigNotice(): string | null {
   const wanted = configuredOcrLanguage();
   const using = detectOcrLanguage();
   if (wanted === undefined) {
-    return `ocr_language_config_ignored: ${OCR_LANGUAGE_ENV}='${raw}' is not a language tag (like 'en-US'), so OCR reads with '${using}'.`;
+    return `ocr_language_config_ignored: ${OCR_LANGUAGE_ENV}='${raw}' is not a language tag (like 'en-US'), so the server's OCR language is '${using}'.`;
   }
   if (ocrLanguageMissing.has(wanted.toLowerCase())) {
-    return `ocr_language_config_ignored: Windows has no OCR engine for ${OCR_LANGUAGE_ENV}='${raw}', so OCR reads with '${using}'. ` +
+    return `ocr_language_config_ignored: Windows has no OCR engine for ${OCR_LANGUAGE_ENV}='${raw}', so the server's OCR language is '${using}'. ` +
       `Add the language's OCR pack (Settings > Time & language > Language & region > its options > Optical character recognition), then restart the server.`;
   }
   return null;
@@ -381,26 +390,17 @@ export async function runOcr(pngBase64: string, language = detectOcrLanguage()):
   const parsed = JSON.parse(output) as {
     words?: OcrWord[]; error?: string; language?: unknown; textAngle?: unknown; imageWidth?: unknown; imageHeight?: unknown;
   };
-  if (parsed.error) {
-    // A DESKTOP_TOUCH_OCR_LANG tag shaped right but refused by Windows (`en-US-US`) fails every read: dropped for
-    // the locale's, and this read made again with it (/code-review on #1106).
-    const wanted = configuredOcrLanguage();
-    if (wanted !== undefined && wanted.toLowerCase() === language.toLowerCase() && !ocrLanguageMissing.has(wanted.toLowerCase())) {
-      ocrLanguageMissing.add(wanted.toLowerCase());
-      return runOcr(pngBase64, detectOcrLanguage());
-    }
-    throw new Error(parsed.error);
-  }
+  if (parsed.error) throw new Error(parsed.error);
   // Keyed case-blind; an exe that does not say clears the entry rather than leave another read's answer (agy on #961).
   if (typeof parsed.language === "string" && parsed.language !== "") {
     ocrEngineLanguage.set(language.toLowerCase(), parsed.language);
     // The configured language has no engine: later reads use the locale's (internal #460). This read already went
     // through win-ocr's own fallback, and its warning (ocrLanguageWarning) says so.
     const wanted = configuredOcrLanguage();
-    // Only another language counts: an English engine of another region (en-GB for en-US) still reads English better
-    // than the locale's, and ocrLanguageWarning names the region (/code-review on #1106).
-    const primary = (tag: string) => tag.toLowerCase().split("-")[0];
-    if (wanted !== undefined && wanted.toLowerCase() === language.toLowerCase() && primary(language) !== primary(parsed.language)) {
+    // Another language, or another script of it (zh-Hant read by zh-Hans), counts; another region does not: an English
+    // engine of another region (en-GB for en-US) still reads English better than the locale's, and ocrLanguageWarning
+    // names the region (/code-review on #1106).
+    if (wanted !== undefined && wanted.toLowerCase() === language.toLowerCase() && !sameLanguageAndScript(language, parsed.language)) {
       ocrLanguageMissing.add(wanted.toLowerCase());
     }
   }
@@ -529,6 +529,15 @@ export function ocrLanguageUsed(requested: string): string | undefined {
  * 'zh-Hans-CN' is the same (agy on #961). A region the engine does not cover is not ('zh-TW' read by
  * 'zh-Hans-CN'): that text is misread (gate 2 on #961).
  */
+/** The same primary language and, when both name one, the same script; regions aside. */
+function sameLanguageAndScript(requested: string, used: string): boolean {
+  const parts = (tag: string) => tag.toLowerCase().split("-");
+  const script = (tag: string) => parts(tag).find((p, i) => i > 0 && /^[a-z]{4}$/.test(p));
+  if (parts(requested)[0] !== parts(used)[0]) return false;
+  const rs = script(requested), us = script(used);
+  return rs === undefined || us === undefined || rs === us;
+}
+
 function sameOcrLanguage(requested: string, used: string): boolean {
   const isScript = (part: string, i: number): boolean => i > 0 && /^[a-z]{4}$/.test(part);
   const scriptOf = (tag: string): string | undefined => tag.toLowerCase().split("-").find(isScript);

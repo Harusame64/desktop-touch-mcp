@@ -2108,6 +2108,7 @@ export function registerDesktopTools(server: McpServer): void {
       "visual_provider_unavailable / visual_provider_warming → server retried once (~200ms); if still warned, continue with structured lane or retry later;",
       "uia/terminal_provider_failed → use V1 tools (click_element / terminal(action='read'));",
       "uia_blind_single_pane / uia_blind_too_few_elements → target is PWA/Electron/canvas; try view=debug for visual lane hints, or fall back to screenshot(ocrFallback=always);",
+      "ocr_language_fallback / ocr_language_config_ignored → the OCR lane read with another language than asked (no OCR pack for it, or DESKTOP_TOUCH_OCR_LANG not a usable tag): text in that language may be misread; screenshot(detail='ocr') says which;",
       "visual_not_attempted → GPU backend unavailable; use V1 screenshot+mouse_click or wait and retry;",
       "visual_attempted_empty → visual lane ran but produced no stable candidates; consider screenshot(ocrFallback=always) or V1 tools;",
       "visual_attempted_empty_cdp_fallback → CDP failed and visual also empty (browser); check --remote-debugging-port on the port the tab was opened on (browser_open's port, 9222 by default; after a server restart, call browser_open with that port again) and retry;",

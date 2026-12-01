@@ -64,6 +64,8 @@ describe("the OCR language from DESKTOP_TOUCH_OCR_LANG (internal #460)", () => {
   it("set to something that is not a language tag: the locale's", () => {
     process.env[OCR_LANGUAGE_ENV] = "english please";
     expect(detectOcrLanguage()).toBe(localePrimary);
+    process.env[OCR_LANGUAGE_ENV] = "en-us";
+    expect(detectOcrLanguage()).toBe("en-US"); // canonicalised
   });
 
   it("set, but an OCR showed Windows has no pack for it: the locale's from then on", async () => {
@@ -98,15 +100,17 @@ describe("the OCR language from DESKTOP_TOUCH_OCR_LANG (internal #460)", () => {
     expect(ocrLanguageWarning(detectOcrLanguage())).toMatch(/no OCR engine for DESKTOP_TOUCH_OCR_LANG='ko-KR'.*restart the server/);
   });
 
-  it("a tag Windows refuses: that read is made again with the locale's, and the tag is dropped (/code-review on #1106)", async () => {
+  it("a tag Windows would refuse never reaches it: not well-formed, so the locale's from the start (/code-review on #1106)", () => {
     process.env[OCR_LANGUAGE_ENV] = "en-US-US";
-    exeOutput.queue = ['{"error":"The parameter is incorrect."}', '{"language":"ja","words":[{"text":"A","bbox":{"x":0,"y":0,"width":5,"height":5}}]}'];
-    const { words } = await runOcr(PNG, detectOcrLanguage());
-    expect(words).toHaveLength(1);
     expect(detectOcrLanguage()).toBe(localePrimary);
-    expect(ocrLanguageConfigNotice()).toMatch(/no OCR engine for DESKTOP_TOUCH_OCR_LANG='en-US-US'/);
-    // A caller that asked for the refused tag before the drop is told on this very read (win2 on #1106).
-    expect(ocrLanguageWarning("en-US-US")).toMatch(/^ocr_language_config_ignored/);
+    expect(ocrLanguageConfigNotice()).toMatch(/'en-US-US' is not a language tag/);
+  });
+
+  it("read by an engine of another script: dropped (zh-Hant by zh-Hans-CN)", async () => {
+    process.env[OCR_LANGUAGE_ENV] = "zh-Hant";
+    exeOutput.value = '{"language":"zh-Hans-CN","words":[]}';
+    await runOcr(PNG, detectOcrLanguage());
+    expect(detectOcrLanguage()).toBe(localePrimary);
   });
 
   it("read by an engine of the same language in another region: kept (/code-review on #1106)", async () => {

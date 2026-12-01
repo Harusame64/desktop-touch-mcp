@@ -268,8 +268,8 @@ describe("every lane says what it did with the read (14a)", () => {
   });
 
   describe("ocr", () => {
-    async function ocrCapturing(run: () => Promise<unknown>) {
-      vi.doMock("../../src/engine/ocr-bridge.js", () => ({ runSomPipeline: vi.fn(run), detectOcrLanguage: () => "en", ocrLanguageUsed: () => undefined, ocrLanguageWarning: () => null }));
+    async function ocrCapturing(run: () => Promise<unknown>, langWarning: string | null = null) {
+      vi.doMock("../../src/engine/ocr-bridge.js", () => ({ runSomPipeline: vi.fn(run), detectOcrLanguage: () => "en", ocrLanguageUsed: () => undefined, ocrLanguageWarning: () => langWarning }));
       vi.doMock("../../src/engine/vision-gpu/ocr-adapter-registry.js", () => ({
         getOcrVisualAdapter: () => ({ pollOnce: vi.fn(async () => {}) }),
       }));
@@ -285,6 +285,15 @@ describe("every lane says what it did with the read (14a)", () => {
       expect(laneRows("ocr")).toEqual([expect.objectContaining({
         outcome: "read", scoped: true, pinnedHwnd: "4919", resolvedHwnd: "4919", elementCount: 1, candidateCount: 1,
       })]);
+    });
+
+    it("carries the OCR language's code when the read was not in the language asked for (internal #460)", async () => {
+      const fetch = await ocrCapturing(async () => ({
+        elements: [{ text: "OK", region: { x: 1, y: 2, width: 3, height: 4 }, confidence: 0.9 }],
+        resolvedHwnd: "4919",
+      }), "ocr_language_config_ignored: DESKTOP_TOUCH_OCR_LANG='en_US' is not a language tag");
+      await fetch({ windowTitle: "Blind", hwnd: "4919" });
+      expect(laneRows("ocr")).toEqual([expect.objectContaining({ outcome: "read", warnings: ["ocr_language_config_ignored"] })]);
     });
 
     it("tells 'looked and found nothing' from 'could not look'", async () => {
