@@ -723,21 +723,16 @@ export function snapToDictionary(
 
 /**
  * Returns true when the word text shows patterns strongly associated with
- * OCR glyph-confusion errors observed on Outlook PWA and similar sparse-UIA targets.
+ * OCR glyph-confusion errors observed on Outlook PWA and similar sparse-UIA targets:
+ * CJK mixed with ASCII letters or digits, CJK brackets mixed with them, circled digits.
+ * Pure ASCII is never flagged (internal #454: the lookalike count l/I/1, O/0, S/5 was removed).
  */
 export function hasGlyphConfusion(t: string): boolean {
   if (/[぀-ヿ一-鿿　-〿]/.test(t) && /[A-Za-z0-9]/.test(t)) return true;
   if (/[「」【】〔〕]/.test(t) && /[A-Za-z0-9]/.test(t)) return true;
   if (/[①-⓿]/.test(t)) return true;
-  const ascii = t.replace(/[^A-Za-z0-9]/g, "");
-  if (ascii.length >= 3) {
-    const hasNumLetter = /[0-9]/.test(ascii) && /[A-Za-z]/.test(ascii);
-    const confusion =
-      (ascii.match(/[lI1|]/g)?.length ?? 0) +
-      (ascii.match(/[O0]/g)?.length ?? 0) +
-      (ascii.match(/[S5]/g)?.length ?? 0);
-    if (hasNumLetter && confusion >= 2) return true;
-  }
+  // No count of lookalike ASCII (l/I/1, O/0, S/5 with letters and digits): on win2's real-app reads it fired on 5
+  // correct reads (product names: "AMD Ryzen 7 5700X", "RM5R-G60S", "admin01") and 1 garbled one (internal #454).
   return false;
 }
 

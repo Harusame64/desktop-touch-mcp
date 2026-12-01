@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { calibrateOcrConfidence, hasGlyphConfusion } from "../../src/engine/ocr-bridge.js";
+import { calibrateOcrConfidence, hasGlyphConfusion, ocrWordsToActionable } from "../../src/engine/ocr-bridge.js";
 import type { OcrWord } from "../../src/engine/ocr-bridge.js";
 
 function word(text: string, height = 14): OcrWord {
@@ -28,23 +28,17 @@ describe("hasGlyphConfusion", () => {
     expect(hasGlyphConfusion("⑨印")).toBe(true);
   });
 
-  it("dense glyph-confusion cluster S↔5 in 5ABC2030 → true", () => {
-    // ascii = "5ABC2030": hasNumLetter=true, [S5]→"5"=1, [O0]→"0"=1, total=2
-    expect(hasGlyphConfusion("5ABC2030")).toBe(true);
+  it("lookalike ASCII with letters and digits is not counted (internal #454)", () => {
+    // Real product names and ids that the count flagged on win2's real-app reads.
+    for (const t of ["AMD Ryzen 7 5700X", "RM5R-G60S", "admin01", "MS-DOS/9x", "Option 1", "5ABC2030", "I1nstall9"]) {
+      expect(hasGlyphConfusion(t)).toBe(false);
+    }
   });
 
   it("short ASCII with no confusion (SEND) → false", () => {
     expect(hasGlyphConfusion("Send")).toBe(false);
   });
 
-  it("all-alpha ASCII with l/I confusion but no digit → false (hasNumLetter guard)", () => {
-    // "SllJPPORT": [lI1|]→"l","l"=2 but hasNumLetter=false (no digit) → false
-    expect(hasGlyphConfusion("SllJPPORT")).toBe(false);
-  });
-
-  it("I1 mix with digit → true", () => {
-    expect(hasGlyphConfusion("I1nstall9")).toBe(true); // [lI1|]→"I","1"=2, hasNumLetter=true
-  });
 });
 
 // ── calibrateOcrConfidence ───────────────────────────────────────────────────
@@ -68,9 +62,8 @@ describe("calibrateOcrConfidence", () => {
     expect(calibrateOcrConfidence(w)).toBeLessThanOrEqual(0.5);
   });
 
-  it("5ABC2030 (S↔5 confusion) scores ≤ 0.5", () => {
-    const w = word("5ABC2030", 14);
-    expect(calibrateOcrConfidence(w)).toBeLessThanOrEqual(0.5);
+  it("a product name with lookalike digits keeps the 0.7 base (internal #454)", () => {
+    expect(calibrateOcrConfidence(word("RM5R-G60S", 14))).toBe(0.7);
   });
 
   it("single character returns < 0.65", () => {
@@ -83,12 +76,10 @@ describe("calibrateOcrConfidence", () => {
     expect(small).toBeLessThan(big);
   });
 
-  it("suggest fires at confidence < 0.55", () => {
-    // Test indirectly: glyph confusion lowers to ~0.49 → suggest expected
-    // We can't easily test the suggest field here since calibrateOcrConfidence returns a number.
-    // Just verify the score boundary.
-    const confused = calibrateOcrConfidence(word("5ABC2030", 14));
-    expect(confused).toBeLessThan(0.55);
+  it("the dotByDot suggestion: on a confused read, not on a product name (internal #454)", () => {
+    const [confused, product] = ocrWordsToActionable([word("こ一AMPLE", 14), { ...word("RM5R-G60S", 14), bbox: { x: 0, y: 40, width: 60, height: 14 } }], { x: 0, y: 0 });
+    expect(confused!.suggest).toMatch(/dotByDot/);
+    expect(product!.suggest).toBeUndefined();
   });
 
   it("a line's word density does not lower a word (internal #442)", () => {
