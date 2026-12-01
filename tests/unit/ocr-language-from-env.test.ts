@@ -105,6 +105,8 @@ describe("the OCR language from DESKTOP_TOUCH_OCR_LANG (internal #460)", () => {
     expect(words).toHaveLength(1);
     expect(detectOcrLanguage()).toBe(localePrimary);
     expect(ocrLanguageConfigNotice()).toMatch(/no OCR engine for DESKTOP_TOUCH_OCR_LANG='en-US-US'/);
+    // A caller that asked for the refused tag before the drop is told on this very read (win2 on #1106).
+    expect(ocrLanguageWarning("en-US-US")).toMatch(/^ocr_language_config_ignored/);
   });
 
   it("read by an engine of the same language in another region: kept (/code-review on #1106)", async () => {

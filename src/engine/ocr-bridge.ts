@@ -550,8 +550,10 @@ function sameOcrLanguage(requested: string, used: string): boolean {
 export function ocrLanguageWarning(requested: string): string | null {
   const used = ocrEngineLanguage.get(requested.toLowerCase());
   if (used === undefined || sameOcrLanguage(requested, used)) {
-    // Read with the server's own language, while DESKTOP_TOUCH_OCR_LANG is set but not in use: why (internal #460).
-    return requested.toLowerCase() === detectOcrLanguage().toLowerCase() ? ocrLanguageConfigNotice() : null;
+    // Read with the server's own language while DESKTOP_TOUCH_OCR_LANG is set but not in use, or asked for that tag
+    // and it was dropped during this read (Windows refused it: win2 on #1106): why (internal #460).
+    const asked = requested.toLowerCase();
+    return asked === detectOcrLanguage().toLowerCase() || ocrLanguageMissing.has(asked) ? ocrLanguageConfigNotice() : null;
   }
   return `ocr_language_fallback: no Windows OCR pack is installed for '${requested}', so the text was read ` +
     `with the '${used}' engine and may be misread. The user can add the pack in Settings > Time & language > ` +
