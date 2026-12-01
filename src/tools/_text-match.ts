@@ -52,17 +52,18 @@ export function foldConfusable(text: string): string {
 
 /**
  * A Japanese UI label's access key, as Windows writes it after the label: "ヘルプ(H)", "表示（V）", and before a dialog
- * item's ellipsis, "開く(O)...", "印刷(P)…". Matched on the folded text, so a full-width key, half-width kana and the
- * spaces OCR leaves inside ("ヘルプ ( H )") are covered. Only after kana or kanji and only one Latin letter, so an English
- * label's own parenthesis ("Option (1)", "Save (A)") is kept: English UI underlines the access key instead
- * (internal #452).
+ * item's ellipsis or a field caption's colon, "開く(O)...", "印刷(P)…", "ファイル名(N):". Matched on the folded text,
+ * so a full-width key, half-width kana and the spaces OCR leaves inside ("ヘルプ ( H )") are covered. Only after kana or
+ * kanji and only one Latin letter, so an English label's own parenthesis ("Save (A)") is kept: English UI underlines
+ * the access key instead (internal #452). Two consequences, accepted: a Latin label in a Japanese UI ("Bluetooth(B)")
+ * keeps its key, and a one-letter parenthesis that is content after kana or kanji ("サイズ(L)") is set aside too.
  */
-const ACCESS_KEY = /(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\u30fc])\([a-z]\)(?=(?:\.{3}|・{3})?$)/u;
-const ELLIPSIS = /(?:\.{3}|・{3})$/u;
+const ACCESS_KEY = /(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\u30fc])\([a-z]\)(?=(?:\.{3}|・{3}|:)?$)/u;
+const ELLIPSIS = /(?:\.{3}|・{3}|:)$/u;
 
 /**
- * The forms a label also answers to without its access key: with and without the ellipsis after it ("開く(O)..." is
- * "開く..." and "開く"). Empty when it has no key. `fold` is foldLabel or foldConfusable.
+ * The forms a label also answers to without its access key: with and without the ellipsis or colon after it
+ * ("開く(O)..." is "開く..." and "開く"). Empty when it has no key. `fold` is foldLabel or foldConfusable.
  */
 function withoutAccessKey(text: string, fold: (t: string) => string): string[] {
   const folded = foldLabel(text);

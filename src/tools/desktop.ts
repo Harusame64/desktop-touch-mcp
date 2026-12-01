@@ -58,18 +58,25 @@ function isOcrEntity(e: UiEntity): boolean {
 export function ocrLabelMatchesQuery(e: UiEntity, query: string): boolean {
   if (!isOcrEntity(e) || !e.label) return false;
   const q = foldConfusable(query);
-  return q !== "" && foldConfusable(e.label).includes(q);
+  if (q === "") return false;
+  // A label mouse_click({text}) would click, a Japanese access key set aside ("開く(O)..." for "開く...": the key
+  // sits inside it, so a substring test misses it), is listed too (/code-review on #1095).
+  return foldConfusable(e.label).includes(q) || wholeLabelMatch(e.label, query) !== null || nearLabelMatch(e.label, query);
 }
 
 /**
- * 0: a label that is the query as a whole (an OCR label folded, any other by case); 1: an OCR label equal but for the
- * OCR's misreads ("Mall" for "Mail"), after every exact match from any source (/code-review on #1088); 2: the rest.
+ * 0: a label that is the query as a whole (an OCR label folded, any other by case); 0.5: an OCR label that is it once
+ * a Japanese access key is set aside ("ヘルプ(H)"), after the labels as written, as mouse_click({text}) prefers them
+ * (/code-review on #1095); 1: an OCR label equal but for the OCR's misreads ("Mall" for "Mail"), after every exact
+ * match from any source (/code-review on #1088); 2: the rest.
  */
 export function ocrMatchRank(e: UiEntity, query: string): number {
   if (!e.label) return 2;
   if (!isOcrEntity(e)) return e.label.toLowerCase() === query.toLowerCase() ? 0 : 2;
   // The same whole-label rule as mouse_click({text}), a Japanese access key set aside ("ヘルプ(H)": internal #452).
-  if (wholeLabelMatch(e.label, query) !== null) return 0;
+  const whole = wholeLabelMatch(e.label, query);
+  if (whole === "exact") return 0;
+  if (whole === "key") return 0.5;
   if (nearLabelMatch(e.label, query)) return 1;
   return 2;
 }

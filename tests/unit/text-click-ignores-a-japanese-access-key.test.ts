@@ -6,7 +6,7 @@
 import { describe, it, expect } from "vitest";
 import { matchText } from "../../src/tools/_text-match.js";
 import type { SomElement } from "../../src/engine/ocr-bridge.js";
-import { ocrMatchRank } from "../../src/tools/desktop.js";
+import { ocrMatchRank, ocrLabelMatchesQuery } from "../../src/tools/desktop.js";
 import type { UiEntity } from "../../src/engine/world-graph/types.js";
 
 const el = (text: string, x: number): SomElement =>
@@ -68,9 +68,19 @@ describe("matchText and a Japanese access key", () => {
 
 describe("desktop_discover ranks the label mouse_click would click first (/code-review on #1095)", () => {
   const ocr = (label: string) => ({ label, sources: ["ocr"] }) as unknown as UiEntity;
-  it("a label with a Japanese access key is a whole match", () => {
-    expect(ocrMatchRank(ocr("ヘルプ(H)"), "ヘルプ")).toBe(0);
+  it("a label with a Japanese access key is a whole match, after the label as written", () => {
+    expect(ocrMatchRank(ocr("ヘルプ"), "ヘルプ")).toBe(0);
+    expect(ocrMatchRank(ocr("ヘルプ(H)"), "ヘルプ")).toBe(0.5);
     expect(ocrMatchRank(ocr("ツ・ル(T)"), "ツール")).toBe(1);
     expect(ocrMatchRank(ocr("Option (1)"), "Option")).toBe(2);
+  });
+});
+
+describe("desktop_discover lists what mouse_click({text}) would click (/code-review on #1095)", () => {
+  const ocr = (label: string) => ({ label, sources: ["ocr"] }) as unknown as UiEntity;
+  it("finds '開く(O)...' by '開く...' and 'ファイル名(N):' by 'ファイル名'", () => {
+    expect(ocrLabelMatchesQuery(ocr("開く(O)..."), "開く...")).toBe(true);
+    expect(ocrLabelMatchesQuery(ocr("ファイル名(N):"), "ファイル名")).toBe(true);
+    expect(matchText([el("ファイル名(N):", 30)], "ファイル名").kind).toBe("one");
   });
 });
