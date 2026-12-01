@@ -1576,13 +1576,14 @@ export const screenshotOcrHandler = async ({
     const scaleX = frame.width / captured.width;
     const scaleY = frame.height / captured.height;
 
-    // If a sub-region was requested, restrict which words survive later
+    // If a sub-region was requested, restrict which words survive later. It is relative to the frame the words map
+    // through (the visible frame on WGC, as the image roads crop), not the rect ~7 px outside it (internal #443).
     const subRegionFilter = subRegion
       ? {
-          x: win.region.x + subRegion.x,
-          y: win.region.y + subRegion.y,
-          right: win.region.x + subRegion.x + subRegion.width,
-          bottom: win.region.y + subRegion.y + subRegion.height,
+          x: frame.x + subRegion.x,
+          y: frame.y + subRegion.y,
+          right: frame.x + subRegion.x + subRegion.width,
+          bottom: frame.y + subRegion.y + subRegion.height,
         }
       : null;
 

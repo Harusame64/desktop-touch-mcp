@@ -468,7 +468,7 @@
     },
     {
       "file": "src/tools/screenshot.ts",
-      "line": 1666,
+      "line": 1667,
       "tool": "get_screen_info",
       "errKind": "identifier",
       "contextShape": "none"
