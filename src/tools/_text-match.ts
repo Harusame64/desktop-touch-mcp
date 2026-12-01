@@ -3,11 +3,11 @@
  * canvas apps): "click Start" in one call, wherever the window opened, or a reply that says what was read instead.
  *
  * The window is read now with the same OCR pipeline discover's OCR lane uses (`runSomPipeline`). A label is matched
- * only as a whole, after folding what cannot change the word (width, case, spaces, dashes, and a Japanese label's
- * access key such as "(H)"): "Start" does not match
+ * only as a whole, after folding what cannot change the word (width, case, spaces, dashes): "Start" does not match
  * "Press Start to begin", which pressed nothing on win2's Ruffle run. Nothing near is guessed: a label that reads
  * "STRRT", or one equal only through the OCR's o/0 and l/1/i, is not clicked; the reply lists what was read (and
  * what is near), and the caller can ask for that text (the user's decision on #440: a fuzzy match is never clicked).
+ * A Japanese label with its access key, "ヘルプ(H)" for "ヘルプ", is listed as near too (#1095).
  */
 // Types only: this module is pure, so discover can match by it without loading the OCR engine.
 import type { SomElement, SomPipelineResult } from "../engine/ocr-bridge.js";
@@ -104,12 +104,15 @@ function candidate(el: SomElement): TextCandidate {
  * several whole matches; without it, several matches are refused so the caller can choose.
  */
 export function matchText(elements: SomElement[], text: string, nth?: number): TextTarget {
-  // A label that is the text as written wins; a label that is the text only once its access key is set aside
-  // ("ヘルプ(H)" for "ヘルプ") counts when no label is it as written, so a button "ヘルプ" is still clicked alone.
-  const exact = elements.filter((el) => wholeLabelMatch(el.text, text) === "exact");
-  const matches = (exact.length > 0 ? exact : elements.filter((el) => wholeLabelMatch(el.text, text) === "key")).map(candidate);
+  // Only a label that is the text as written is clicked. One that is it only once its Japanese access key is set
+  // aside ("ヘルプ(H)" for "ヘルプ") is listed as near for the caller to name: on win2's window with a button "ヘルプ" and
+  // a menu "ヘルプ(H)", a read that missed the button turned into a press of the menu 4 times in 5 (the user's decision
+  // on #1095, as for look-alike letters on #440).
+  const matches = elements.filter((el) => wholeLabelMatch(el.text, text) === "exact").map(candidate);
   if (matches.length === 0) {
-    const near = elements.filter((el) => nearLabelMatch(el.text, text)).map(candidate);
+    const near = elements
+      .filter((el) => wholeLabelMatch(el.text, text) === "key" || nearLabelMatch(el.text, text))
+      .map(candidate);
     return { kind: "none", read: elements.map(candidate), near };
   }
   if (nth !== undefined) {

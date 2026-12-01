@@ -52,22 +52,22 @@ function isOcrEntity(e: UiEntity): boolean {
  * A label read by OCR, matched more loosely than mouse_click({text}) clicks (public #1087): a substring after folding
  * width, case, spaces, dashes, and the OCR's o/0, l/1/i and ー/・, so "S t a r t" and "Ｓｔａｒｔ" are found by "Start"
  * and "St0p" by "Stop". Listing only: the caller picks from the list and acts by lease, so a looser match here clicks
- * nothing on its own. mouse_click({text}) still needs the whole label (a Japanese access key aside) and never matches
- * through look-alike letters.
+ * nothing on its own. mouse_click({text}) still needs the whole label as written and never matches through look-alike
+ * letters or a Japanese access key (it lists those as near).
  */
 export function ocrLabelMatchesQuery(e: UiEntity, query: string): boolean {
   if (!isOcrEntity(e) || !e.label) return false;
   const q = foldConfusable(query);
   if (q === "") return false;
-  // A label mouse_click({text}) would click, a Japanese access key set aside ("開く(O)..." for "開く...": the key
+  // A label mouse_click({text}) lists as near, a Japanese access key set aside ("開く(O)..." for "開く...": the key
   // sits inside it, so a substring test misses it), is listed too (/code-review on #1095).
   return foldConfusable(e.label).includes(q) || wholeLabelMatch(e.label, query) !== null || nearLabelMatch(e.label, query);
 }
 
 /**
  * 0: a label that is the query as a whole (an OCR label folded, any other by case); 0.5: an OCR label that is it once
- * a Japanese access key is set aside ("ヘルプ(H)"), after the labels as written, as mouse_click({text}) prefers them
- * (/code-review on #1095); 1: an OCR label equal but for the OCR's misreads ("Mall" for "Mail"), after every exact
+ * a Japanese access key is set aside ("ヘルプ(H)"), after the labels as written — mouse_click({text}) clicks only those
+ * and lists this one as near (#1095); 1: an OCR label equal but for the OCR's misreads ("Mall" for "Mail"), after every exact
  * match from any source (/code-review on #1088); 2: the rest.
  */
 export function ocrMatchRank(e: UiEntity, query: string): number {
