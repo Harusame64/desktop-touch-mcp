@@ -477,10 +477,11 @@ export const CLICK_TEXT_TEXT =
   "(rereadMatched), to click by its number. Nothing " +
   "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: each " +
   "label's element number, text, clickAt, region and OCR confidence; context.near: labels equal but for the OCR's " +
-  "o/0, l/1/i, or for a Japanese access key such as 'ヘルプ(H)'). When several match, nothing is clicked and " +
+  "o/0, l/1/i, a dash read as ー/・, a Japanese access key such as 'ヘルプ(H)', or one or two extra characters at one end, " +
+  "such as an icon read as a letter). When several match, nothing is clicked and " +
   "context.matches lists them, and context.read every label read (to tell them apart by what is around them). When the reply has context.captureId (the read was saved with its numbers), click one by " +
   "its number with mouse_click({captureId: context.captureId, element}) — chosen by its place or despite garbled text; " +
-  "otherwise call again with its text or nth. Not with x/y, captureId, origin or fixId.";
+  "otherwise call again with its text or nth. Not with x/y, captureId, origin, scale, element or fixId, nor homing:false.";
 
 const captureIdParam = z.string().min(1).optional().describe(CAPTURE_ID_TEXT + CLICK_AT_POINT_TEXT + " Not with origin or scale.");
 const dragCaptureIdParam = z.string().min(1).optional().describe(CAPTURE_ID_TEXT + " Both ends are pixels of that image.");
@@ -488,11 +489,11 @@ const dragCaptureIdParam = z.string().min(1).optional().describe(CAPTURE_ID_TEXT
 export const mouseClickSchema = {
   x: z.coerce.number().optional().describe(
     "X coordinate. Screen-absolute by default. When 'origin' or 'captureId' is provided, treated as image-local " +
-    "(pixel position within the screenshot). Required unless 'text' is given."
+    "(pixel position within the screenshot). Required unless text, element (with captureId) or fixId is given."
   ),
   y: z.coerce.number().optional().describe(
     "Y coordinate. Screen-absolute by default. When 'origin' or 'captureId' is provided, treated as image-local. " +
-    "Required unless 'text' is given."
+    "Required unless text, element (with captureId) or fixId is given."
   ),
   text: z.string().min(1).optional().describe(CLICK_TEXT_TEXT),
   element: z.coerce.number().int().positive().optional().describe(

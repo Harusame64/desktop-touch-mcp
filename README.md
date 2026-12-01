@@ -221,7 +221,7 @@ On an Apple Silicon Mac (macOS 14 or later) the same `npx` command starts a macO
 | Tool | Description |
 |---|---|
 | `keyboard` | Send keyboard input. Supports background input (WM_CHAR) and IME-safe clipboard bypass. |
-| `mouse_click` / `mouse_drag` | Precision coordinate-based interaction with homing and force-focus protection. |
+| `mouse_click` / `mouse_drag` | Precision coordinate-based interaction with homing and force-focus protection. `mouse_click` can also click an OCR label by its text, or a screenshot's numbered mark. |
 | `scroll` | Multi-strategy: `raw` (notches), `to_element`, `smart` (virtual lists), and `capture` (stitch). |
 | `click_element` | Legacy UIA-based click by name/ID (fallback when entities are unavailable). |
 
