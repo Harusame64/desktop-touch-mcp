@@ -43,7 +43,7 @@ desktop-touch-mcp (Node.js / TypeScript)
     │   │                     getForegroundHwnd, getWindowClassName, isWindowTopmost, getWindowOwner
     │   ├── uia-bridge.ts   — UIA bridge: routes to Rust native → PowerShell fallback
     │   │                     13 functions: getUiElements, clickElement, setElementValue, etc.
-    │   │                     detectUiaBlind(): sparsity guard (< 5 elements OR single giant Pane ≥ 90% with < 5 other actionable elements)
+    │   │                     detectUiaBlind(): sparsity guard (< 5 elements, nothing but the title bar, or the title bar and one element with no name and no pattern; OR single giant Pane ≥ 90% with < 5 other actionable elements)
     │   ├── ocr-bridge.ts   — Windows OCR runner + SoM pipeline (v0.15.4)
     │   │                     runSomPipeline(): Hybrid Non-CDP pipeline (8 stages)
     │   │                       capture → preprocess (Rust) → OCR → cluster → drawSomLabels (Rust)
@@ -221,7 +221,7 @@ short-lived lease) and then *act* on an entity by its lease.
 
 #### `desktop_discover`
 Observe a target and return interactive entities with leases — no raw screen
-coordinates. One surface spans four lanes: UIA (native windows / dialogs), CDP
+coordinates (`view:"debug"` or `debug:true` adds each entity's rect). One surface spans four lanes: UIA (native windows / dialogs), CDP
 (Chrome / Edge tabs), terminal, and a visual GPU lane (Set-of-Marks) for windows
 UIA cannot see. Each entity carries a lease (`expiresAtMs` is the correctness
 wall; `softExpiresAtMs` ≈ 60 % of TTL is the soft re-discover hint). TTL adapts
@@ -296,10 +296,12 @@ The most important tool. Three orthogonal modes.
 **Picking `detail`:**
 
 ```
-detail="image"  (default) — pixel image. Use when you need visual confirmation.
-detail="text"             — UIA element-tree JSON. Inspect and operate on buttons / fields.
-detail="meta"             — title + rectangle only. Cheap layout orientation.
+detail="image"  — pixel image. Use when you need visual confirmation.
+detail="text"   — UIA element-tree JSON. Inspect and operate on buttons / fields.
+detail="meta"   — title + rectangle only. Cheap layout orientation.
 ```
+
+When `detail` is omitted: `image` if `dotByDot`, `region` or `displayId` is given, else `meta`. `mode:"background"` and `diffMode:true` return images either way.
 
 **Coordinate modes at a glance:**
 
@@ -342,7 +344,7 @@ A capture of the window itself rather than of the screen, retained for back-comp
 - `detail:'ocr'` (and the `ocrFallback` read) maps a WGC frame's words through the visible frame too. When that frame cannot be placed (unreadable, or the window moved between the capture and the read), the words go through the rect and `hints.warnings` says they may be off by the border, about 7 px at 100% scaling (internal #457; win2 found no such case on normal or maximised windows at 96 dpi).
 
 #### `screenshot(detail="text")` — SoM fallback
-When `detectUiaBlind()` fires (fewer than 5 UIA elements, or a single Pane covering ≥ 90% of the window with fewer than 5 other actionable elements), `screenshot(detail="text")` automatically activates the Hybrid Non-CDP pipeline instead of returning an empty element list:
+When `detectUiaBlind()` fires (fewer than 5 UIA elements, nothing but the window's title bar, the title bar and one element with no name and no pattern (a drawn canvas), or a single Pane covering ≥ 90% of the window with fewer than 5 other actionable elements), `screenshot(detail="text")` automatically activates the Hybrid Non-CDP pipeline instead of returning an empty element list:
 
 1. Capture window via PrintWindow → RGBA buffer
 2. Rust `preprocessImage()`: grayscale (BT.601 u8) + bilinear 2×/3× upscale + contrast stretch. Auto-clamps to scale=1 at >8 MP or ≥144 DPI.
@@ -449,10 +451,10 @@ The cache is refreshed automatically by `screenshot` / `desktop_discover` / `foc
 **Clicking by text (`text`, public #1068 / #1070):** `mouse_click({windowTitle | hwnd, text, nth?})` reads the window now by OCR (the pipeline discover's OCR lane uses) and clicks the label that reads `text`. It is for windows UI Automation cannot see into (games, Flash/Ruffle, canvas apps); a control UIA can see is clicked by `click_element`.
 - The whole label must match: a SoM element, or a word span the element pass joined with its neighbour (`[OK] [Cancel]`). Width, case and spaces are ignored on both sides and every kind of dash is taken as `-`, so `Start` matches `Ｓｔａｒｔ` and `S t a r t` but not `Press Start to begin`.
 - When the first read finds no label reading the text, the window is read once more with the aggressive preprocess (adaptive binarisation), inside the same call: a WinForms dialog's 9 px `OK` / `Cancel` are read only so (internal #451). The second read only adds: a label where the first saw nothing (not inside a first-read label, nor on its row close enough to have been joined to it). It never re-reads what the first read saw, so `Start` read out of a first-read `Press Start to begin` is not added and the whole-label rule holds. Nothing the second read found is clicked (the user's choice after an A/B on win2): an added label reading the text is listed first in `context.near` with its number (`context.rereadMatched`), added labels nearly reading it after the first read's near candidates, and the caller clicks one by number — one more call on these misses only. A refusal lists the first read, those added labels, and up to 10 others by confidence (`context.rereadUnlisted` counts the rest; past 50 labels in all, the added ones near names are kept first). `nth` past the first read's matches is not read again. No second read without the native preprocess or a placed window; one that fails, or of a window that moved or changed size, is not used and `context.rereadFailed` says why. It costs about 250 ms on win2's dialog, more on a large window at high DPI. `desktop_discover`'s OCR lane does not read twice.
-- Nothing near is guessed. When no label matches, nothing is clicked and `TextNotFound` lists every label read (`context.read`: element number, text, clickAt, region and OCR confidence): stylised fonts read as `STRRT` or `Sta`, and the caller can call again with the text that was read. Labels equal to the text but for the OCR's o/0, l/1/i or a dash read as `ー`/`・`, or but for a Japanese label's access key (`ヘルプ(H)`, `開く(O)...`, `ファイル名(N):` for `ヘルプ`, `開く`, `ファイル名`), are listed in `context.near` and are never clicked: call again with the text as read. When several match, nothing is clicked and `TextNotUnique` lists them (`context.matches`) beside every label read (`context.read`), so a match is told apart by what is around it; `nth` (1-based, top to bottom then left to right) picks one. A refusal saves the read as a capture (`context.captureId`) whose numbers are the labels' `element`: `mouse_click({captureId, element})` clicks one in the next call, chosen by its place or despite garbled text. No captureId when nothing was read or the read has no SoM image; then the labels carry no number. The lists stop at 50 and say how many more were read (on TextNotUnique, the read keeps the labels nearest the matches).
+- Nothing near is guessed. When no label matches, nothing is clicked and `TextNotFound` lists every label read (`context.read`: element number, text, clickAt, region and OCR confidence): stylised fonts read as `STRRT` or `Sta`, and the caller can call again with the text that was read. Labels equal to the text but for the OCR's o/0, l/1/i or a dash read as `ー`/`・`, or but for a Japanese label's access key (`ヘルプ(H)`, `開く(O)...`, `ファイル名(N):` for `ヘルプ`, `開く`, `ファイル名`), and labels that are the text with one or two characters more at one end (an icon read as a letter: `Å120 個の言語版` for `120 個の言語版`), are listed in `context.near` and are never clicked: call again with the text as read. When several match, nothing is clicked and `TextNotUnique` lists them (`context.matches`) beside every label read (`context.read`), so a match is told apart by what is around it; `nth` (1-based, top to bottom then left to right) picks one. A refusal saves the read as a capture (`context.captureId`) whose numbers are the labels' `element`: `mouse_click({captureId, element})` clicks one in the next call, chosen by its place or despite garbled text. No captureId when nothing was read or the read has no SoM image; then the labels carry no number. The lists stop at 50 and say how many more were read (on TextNotUnique, the read keeps the labels nearest the matches).
 - `narrate:'rich'` withholds its diff (`text_target_unknown`): the window is found as the OCR finds it, which a diff by title cannot follow.
 - The reply carries `clickedText: {text, read, nth, of}`. The point is read now, so the window cache's offset is not applied; the window is brought forward by handle as with `captureId`.
-- Not with `x`/`y`, `captureId`, `origin` or `fixId`. One OCR read costs about 0.3–0.5 s.
+- Not with `x`/`y`, `captureId`, `origin`, `scale`, `element` or `fixId`, nor with `homing:false` (the window has to come to the front). One OCR read costs about 0.3–0.5 s.
 
 #### `mouse_drag`
 Drag (startX,startY) → (endX,endY). When homing is active, the end-point gets the same delta as the start. With `captureId`, both ends are pixels of that capture (reply `capture.from` / `capture.to`). Both endpoints are guarded; cross-window / desktop drags are blocked unless `allowCrossWindowDrag:true`.
@@ -599,26 +601,43 @@ On Chromium windows UIA is sparse, so `focusedElement` / `cursorOverElement` can
 Server-side polling until a condition is met — no round trips from the LLM.
 
 ```
-wait_until(condition="window_appears",          target={windowTitle:"Save complete"}, timeoutMs=10000)
-wait_until(condition="window_disappears",       target={windowTitle:"Loading…"})
-wait_until(condition="element_appears",         target={windowTitle:"Notepad", elementName:"Save"})
-wait_until(condition="focus_changes",           target={windowTitle:"Notepad"})
-wait_until(condition="value_matches",           target={windowTitle:"Notepad", elementName:"File name", pattern:"memo"})
-wait_until(condition="page_ready",              target={windowTitle:"Chrome"})
+wait_until(condition="window_appears",           target={windowTitle:"Save complete"}, timeoutMs=10000)
+wait_until(condition="window_disappears",        target={windowTitle:"Loading…"})
+wait_until(condition="focus_changes",            target={fromHwnd:"132456"})
+wait_until(condition="element_appears",          target={windowTitle:"Notepad", elementName:"Save"})
+wait_until(condition="value_changes",            target={windowTitle:"Notepad", elementName:"File name"})
+wait_until(condition="ready_state",              target={windowTitle:"Notepad"})
 wait_until(condition="terminal_output_contains", target={windowTitle:"PowerShell", pattern:"Done"})
-wait_until(condition="element_matches",         target={windowTitle:"Notepad", selector:"#status", pattern:"ready"})
-wait_until(condition="file_contains",           target={path:"C:\\Users\\me\\AppData\\Local\\app\\log\\app.log", pattern:"avm_trace"})
-wait_until(condition="process_exited",          target={windowTitle:"Ruffle"})
+wait_until(condition="element_matches",          target={by:"text", pattern:"ready", scope:"#status"})
+wait_until(condition="url_matches",              target={pattern:"/dashboard"})
+wait_until(condition="file_contains",            target={path:"C:\\Users\\me\\AppData\\Local\\app\\log\\app.log", pattern:"avm_trace"})
+wait_until(condition="process_exited",           target={windowTitle:"Ruffle"})
 ```
 
-`file_contains` answers the first line written after `target.fromOffset` (default: the file's end when the wait starts) that matches, cut to 500 characters, with the byte offset after it; it reads and never writes. `process_exited` (`target.pid`, or `target.windowTitle` for the process owning that window) answers when the process is gone; there is no exit code, since this server did not start it.
+| Condition | Target fields | Answers when |
+|---|---|---|
+| `window_appears` | `windowTitle` | a window matching the title is open |
+| `window_disappears` | `windowTitle` | no window matches the title |
+| `focus_changes` | `fromHwnd` (optional; default: the foreground window when the wait starts) | another window is in front |
+| `element_appears` | `windowTitle`, `elementName` | the UIA element is in the window |
+| `value_changes` | `windowTitle`, `elementName` | the element's value differs from its first read (an element that disappears reads as empty, so it counts as a change) |
+| `ready_state` | `windowTitle` | the window is visible and not minimized |
+| `terminal_output_contains` | `windowTitle`, `pattern`, `regex?` | the terminal's output contains the pattern |
+| `element_matches` | `by` (`text` / `regex` / `role` / `ariaLabel`), `pattern`, `scope?`, `port?`, `tabId?` | a browser element matches |
+| `url_matches` | `pattern`, `regex?`, `port?`, `tabId?` | the browser tab's URL matches |
+| `file_contains` | `path` (absolute), `pattern`, `regex?`, `fromOffset?` | a new line in the file matches |
+| `process_exited` | `pid`, or `windowTitle` for the process owning that window | the process is gone |
+
+`element_appears`, `value_changes` and `terminal_output_contains` poll at most once every 500 ms (a smaller `intervalMs` is raised to 500).
+
+`file_contains` answers the first line written after `target.fromOffset` (default: the file's end when the wait starts) that matches, cut to 500 characters, with the byte offset after it; it reads and never writes. `process_exited` answers when the process is gone; there is no exit code, since this server did not start it.
 
 | Parameter | Meaning |
 |---|---|
-| `condition` | One of the values above |
-| `target` | Condition-specific descriptor (`windowTitle` / `elementName` / `pattern` …). **Also accepts a JSON-stringified object** (see *Param coercion*) |
-| `timeoutMs` | Default 10000 |
-| `pollMs` | Default 500 |
+| `condition` | One of the 11 values above |
+| `target` | Condition-specific fields (table above). **Also accepts a JSON-stringified object** (see *Param coercion*) |
+| `timeoutMs` | Default 5000, 100–60000 |
+| `intervalMs` | Poll interval. Default 200, 50–5000 |
 
 ---
 

@@ -339,18 +339,20 @@ This eliminates a whole class of off-by-one and scale bugs. Without origin/scale
 
 Or pass the capture itself: `mouse_click(captureId=<capture.captureId>, x=640, y=300)` takes the `captureId` from the reply's `{"capture": …}` block and places the pixel from the origin and scale saved with it, so no copy of the origin can go stale. The click goes to the window the capture was of; if it moved or resized since, the point follows its corner, and the reply's `capture.windowMoved` gives the offset and `capture.windowResized` the new size. If the window's contents at the point changed since the capture (scrolled, a list reordered), `capture.atPoint.changed` is `true` and a warning asks for a new screenshot; the click is still made. A window that has closed since, or whose handle now names another window, is refused (`CaptureWindowGone`), and nothing is clicked.
 
-In a window UI Automation cannot see into (a game, a Flash/Ruffle movie, a canvas app), click a label by its text: `mouse_click(windowTitle="Ruffle", text="Start")` reads the window now by OCR and clicks the label that reads "Start" as a whole (`Press Start to begin` does not count). If nothing reads so, nothing is clicked and the reply lists what was read (`TextNotFound`, `context.read`): a stylised font may read as `STRRT`, and you can call again with that text. If several labels read so (`TextNotUnique`), the reply lists them and everything else read, so you can tell which one is under or beside the label you mean. Each label has a number: click it with `mouse_click(captureId=<context.captureId>, element=<its number>)`, or pass `nth`. When nothing reads so on the first look, the window is read once more with a stronger preprocess, which can read small captions such as a dialog's 9 px OK / Cancel; what it finds is not clicked but listed in `context.near` with a number, to click with `mouse_click(captureId=…, element=…)` (`desktop_discover` does not do this second read). To act through a lease instead, `desktop_discover(target={windowTitle:"Ruffle"}, query="Start")` finds OCR labels more loosely (a part of a label, or OCR look-alike letters) and lists whole matches first; `desktop_act(lease)` then clicks the one you pick. When the text reads differently each time, `screenshot(detail="som", windowTitle="Ruffle")` numbers the labels on an image; look at it and click one by its number with `mouse_click(captureId=<its captureId>, element=3)`.
+In a window UI Automation cannot see into (a game, a Flash/Ruffle movie, a canvas app), click a label by its text: `mouse_click(windowTitle="Ruffle", text="Start")` reads the window now by OCR and clicks the label that reads "Start" as a whole (`Press Start to begin` does not count). If nothing reads so, nothing is clicked and the reply lists what was read (`TextNotFound`, `context.read`): a stylised font may read as `STRRT`, and you can call again with that text. If several labels read so (`TextNotUnique`), the reply lists them and everything else read, so you can tell which one is under or beside the label you mean. When the reply has `context.captureId`, each label has a number: click it with `mouse_click(captureId=<context.captureId>, element=<its number>)`. Otherwise pass `nth`. When nothing reads so on the first look, the window is read once more with a stronger preprocess, which can read small captions such as a dialog's 9 px OK / Cancel; what it finds is not clicked but listed in `context.near` with a number, to click with `mouse_click(captureId=…, element=…)` (`desktop_discover` does not do this second read). To act through a lease instead, `desktop_discover(target={windowTitle:"Ruffle"}, query="Start")` finds OCR labels more loosely (a part of a label, or OCR look-alike letters) and lists whole matches first; `desktop_act(lease)` then clicks the one you pick. When the text reads differently each time, `screenshot(detail="som", windowTitle="Ruffle")` numbers the labels on an image; look at it and click one by its number with `mouse_click(captureId=<its captureId>, element=3)`.
 
-The OCR reads with the language of your Windows regional format. To read an app in another language (an English app on a Japanese machine), set `DESKTOP_TOUCH_OCR_LANG` in the server's `env` (for example `"en-US"`); it applies to `mouse_click(text=…)`, `desktop_discover`'s OCR lane and `screenshot` without `ocrLanguage`. Windows needs that language's OCR pack (Settings > Time & language > Language & region > the language's options > Optical character recognition); without it, or if the value is not a language tag, the regional format's language is used and `mouse_click`, `screenshot` and `desktop_discover` say why on each reply (`ocr_language_config_ignored`). After adding a pack, restart the server.
+The OCR reads with the language of your Windows regional format. To read an app in another language (an English app on a Japanese machine), set `DESKTOP_TOUCH_OCR_LANG` in the server's `env` (for example `"en-US"`); it applies to every OCR read not given a language: `mouse_click(text=…)`, `desktop_discover`'s OCR lane, `desktop_act`, `screenshot` without `ocrLanguage`, and the terminal and scroll reads. Windows needs that language's OCR pack (Settings > Time & language > Language & region > the language's options > Optical character recognition); without it, or if the value is not a language tag, the regional format's language is used, and `mouse_click`, `screenshot`, `desktop_discover` and the terminal and scroll reads say why on each reply (`ocr_language_config_ignored`); `desktop_act`'s reads do not. After adding a pack, restart the server.
 
 ---
 
 ## `screenshot` key parameters
 
 ```
-detail="image"          — PNG/WebP pixels (default)
+detail="image"          — PNG/WebP pixels
 detail="text"           — UIA element JSON + clickAt coords (no image, ~100–300 tok)
 detail="meta"           — Title + region only (cheapest, ~20 tok/window)
+                          omitted: "image" with dotByDot, region or displayId, else "meta"
+                          (mode:"background" and diffMode:true return images either way)
 dotByDot=true           — 1:1 WebP; image_px + origin = screen_px
 dotByDotMaxDimension=N  — cap longest edge (response includes scale for coord math)
 grayscale=true          — ~50% smaller for text-heavy captures (code/AWS console)
@@ -435,7 +437,7 @@ All mouse tools (`mouse_click`, `mouse_drag`, `scroll`) accept an optional `spee
 | `0` | Instant teleport — `setPosition()`, no animation |
 | `1–N` | Animated movement at N px/sec |
 
-**Default speed** is 1500 px/sec. Change it permanently via the `DESKTOP_TOUCH_MOUSE_SPEED` environment variable:
+**Default speed** is 3000 px/sec. Change it permanently via the `DESKTOP_TOUCH_MOUSE_SPEED` environment variable:
 
 ```json
 {
@@ -445,14 +447,14 @@ All mouse tools (`mouse_click`, `mouse_drag`, `scroll`) accept an optional `spee
       "command": "npx",
       "args": ["-y", "@harusame64/desktop-touch-mcp"],
       "env": {
-        "DESKTOP_TOUCH_MOUSE_SPEED": "3000"
+        "DESKTOP_TOUCH_MOUSE_SPEED": "5000"
       }
     }
   }
 }
 ```
 
-Common values: `0` = teleport, `1500` = default gentle, `3000` = fast, `5000` = very fast.
+Common values: `0` = teleport, `1500` = gentle, `3000` = default, `5000` = very fast.
 
 ---
 
@@ -721,7 +723,7 @@ V2 introduces two new tools that replace coordinate-based clicking with entity-b
 
 | Tool | Description |
 |---|---|
-| `desktop_discover` | Observe a window or browser tab. Returns interactive entities with leases — no raw screen coordinates. Supports UIA (native), CDP (browser), terminal, and visual GPU lanes. `uiaClient: "classic"` reads through the UI Automation client 2.0 used; see `desktop_act`. |
+| `desktop_discover` | Observe a window or browser tab. Returns interactive entities with leases — no raw screen coordinates, except with `view:"debug"` or `debug:true`, which add each entity's rect. Supports UIA (native), CDP (browser), terminal, and visual GPU lanes. `uiaClient: "classic"` reads through the UI Automation client 2.0 used; see `desktop_act`. |
 | `desktop_act` | Interact with an entity returned by `desktop_discover`. Validates the lease before executing. Returns a semantic diff (`entity_disappeared`, `modal_appeared`, `focus_shifted`, …). When `diffUnchecked` is present, the diff did not look for the kinds it lists, so their absence from the diff does not mean they did not happen. On visual-only targets a successful act can bundle a `roiCapture` (a PNG crop of the changed region + a lease-less next-target preview) so you confirm the result and find the next target in one call — controlled by `returnCapture` (`on-change`, the default on a visible change; `never` to suppress; `always` to force). `uiaClient: "classic"` acts through the UI Automation client 2.0 used, for a window the default client cannot serve: it moves the keyboard focus (a window behind can come to the front and take keys typed meanwhile; after the window closes the mouse and window switching can fail until the user clicks), waits as long as a busy window stays busy (the call still answers within 8 s but keeps running; until it finishes another `classic` call is refused and acts on that window can move the focus even through the default client, which the reply's `uiaClient.stillRunning` says), and is released when the call finishes. |
 
 ### Clicking — priority order
@@ -731,7 +733,7 @@ When multiple tools could perform the same click, prefer them in this order:
 1. `browser_click(selector)` — Chrome / Edge over CDP (stable across repaints)
 2. `desktop_act(lease)` — native windows, dialogs, visual-only targets (entity-based; use after `desktop_discover`)
 3. `click_element(name | automationId)` — native UIA fallback when `desktop_act` returns `ok:false` (not for a list, tree or grid item, whose Invoke opens, runs or edits it)
-4. `mouse_click(x, y)` — pixel-level last resort (`captureId`, or `origin` + `scale`, from `dotByDot` screenshots only)
+4. `mouse_click(windowTitle, text)` — a label read by OCR, for windows UIA cannot see into; `mouse_click(captureId, element)` — a numbered element of a `screenshot(detail="som")` reply; `mouse_click(x, y)` — pixel-level last resort (`captureId`, or `origin` + `scale`, from `dotByDot` screenshots only)
 
 ### Disabling V2 (kill switch)
 

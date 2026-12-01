@@ -14,7 +14,7 @@
         "1. browser_click(selector) — Chrome/Edge (CDP, stable across repaints)",
         "2. desktop_act(lease, action='click') — native/dialog/visual (entity-based; use after desktop_discover)",
         "3. click_element(name or automationId) — native UIA fallback if desktop_act ok=false (not for a list, tree or grid item, whose Invoke opens, runs or edits it)",
-        "4. mouse_click(x, y, origin?, scale?) — pixel last resort; origin+scale from dotByDot screenshots only",
+        "4. mouse_click(windowTitle, text) — a label read by OCR, for windows UIA cannot see into; mouse_click(captureId, element) — a numbered element of a screenshot(detail='som') reply; mouse_click(x, y, captureId? | origin?+scale?) — pixel last resort, captureId / origin+scale from dotByDot screenshots only",
         "",
         "## When desktop_act returns ok:false",
         "Read reason and follow the recovery path:",

@@ -49,7 +49,7 @@ Lease ライフサイクル:
 - `desktop_discover` のレスポンスに `softExpiresAtMs` (TTL の約 60%) が含まれます。これを過ぎたら lease 自体は valid でも proactive に `desktop_discover` を再実行することを推奨。`lease.expiresAtMs` だけが本当の correctness 境界です。
 - TTL は `view` モード (`action`/`explore`/`debug`)、entity 数、レスポンスサイズに応じて伸縮 (上限 60 秒)。
 - `DESKTOP_TOUCH_DISABLE_FUKUWARAI_V2=1` で V1 ツール (`get_windows` / `get_ui_elements` / `set_element_value`) にフォールバック可能 — トラブルシューティング目的のみ。標準は V2。
-- OCR は Windows の地域設定（形式）の言語で読みます。別の言語のアプリ（日本語の Windows で英語のアプリなど）を読むときは、サーバの `env` に `DESKTOP_TOUCH_OCR_LANG`（例 `"en-US"`）を設定します。`mouse_click(text=…)`・`desktop_discover` の OCR・`ocrLanguage` を渡さない `screenshot` に効きます。その言語の OCR パック（設定 > 時刻と言語 > 言語と地域 > 言語のオプション > 光学式文字認識）が無いとき、または値が言語タグでないときは地域設定の言語で読み、`mouse_click`・`screenshot`・`desktop_discover` の返事ごとに理由を添えます（`ocr_language_config_ignored`）。パックを足したらサーバを再起動してください。
+- OCR は Windows の地域設定（形式）の言語で読みます。別の言語のアプリ（日本語の Windows で英語のアプリなど）を読むときは、サーバの `env` に `DESKTOP_TOUCH_OCR_LANG`（例 `"en-US"`）を設定します。言語を指定しない OCR の読みすべてに効きます（`mouse_click(text=…)`・`desktop_discover` の OCR・`desktop_act`・`ocrLanguage` を渡さない `screenshot`・ターミナルやスクロールの読み）。その言語の OCR パック（設定 > 時刻と言語 > 言語と地域 > 言語のオプション > 光学式文字認識）が無いとき、または値が言語タグでないときは地域設定の言語で読み、`mouse_click`・`screenshot`・`desktop_discover`・ターミナルとスクロールの読みは、返事ごとに理由を添えます（`ocr_language_config_ignored`）。`desktop_act` の読みは添えません。パックを足したらサーバを再起動してください。
 
 ### Reactive Perception Graph
 
@@ -233,15 +233,45 @@ mouse_click(x=500, y=300, homing=false)
 
 `homing` パラメータは `mouse_click` / `mouse_drag` / `scroll` で使えます。キャッシュは `screenshot()` / `focus_window()` / `workspace_snapshot()` 呼び出し時に自動更新されます。
 
+### `mouse_click` で押す場所の指定（画像座標・captureId・文字・番号）
+
+`dotByDotMaxDimension` を付けて `dotByDot` のスクリーンショットを撮ると、返事に `origin` と `scale` が出ます。画面座標を自分で計算する代わりに、その値を `mouse_click` にそのまま渡します。
+
+```
+# スクリーンショットの返事:
+#   origin: (0, 120) | scale: 0.6667
+#   To click image pixel (ix, iy): mouse_click(x=ix, y=iy, origin={x:0, y:120}, scale=0.6667)
+
+mouse_click(x=640, y=300, origin={x:0, y:120}, scale=0.6667, windowTitle="Chrome")
+# サーバが変換する: screen = (0 + 640/0.6667, 120 + 300/0.6667) = (960, 570)
+```
+
+1 ピクセルのずれや倍率の取り違えが起きなくなります。origin / scale を渡さなければ、`x` / `y` はこれまでどおり画面の絶対座標です。
+
+キャプチャそのものを渡すこともできます。`mouse_click(captureId=<capture.captureId>, x=640, y=300)` は、返事の `{"capture": …}` にある `captureId` を受け取り、そのキャプチャに保存された origin と scale で点を決めます。origin を写し間違えたり、古い値を使ったりすることがありません。クリックはキャプチャした窓に届きます。その後に窓が動いていれば、点は窓の左上の角について動きます。大きさが変わっても、点の倍率は変えません。返事の `capture.windowMoved` がずれを、`capture.windowResized` が新しい大きさを示します。その点の中身がキャプチャの後に変わっていれば（スクロールした、リストが並び替わった）、`capture.atPoint.changed` が `true` になり、撮り直しを促す警告が付きます。クリックはそのまま行います。窓が閉じた、またはそのハンドルが別の窓を指すようになったときは拒否し（`CaptureWindowGone`）、何も押しません。
+
+UI Automation が中を読めない窓（ゲーム、Flash / Ruffle の動画、canvas のアプリ）では、ラベルを文字で押せます。`mouse_click(windowTitle="Ruffle", text="Start")` は、窓をその場で OCR で読み、ラベル全体が「Start」と読めるものを押します（`Press Start to begin` は当たりません）。
+
+- **見つからないとき（`TextNotFound`）**: 何も押さず、読めたものを `context.read` に並べます。凝った書体は `STRRT` のように読まれることがあるので、その文字で呼び直せます。最初に読んで見つからなかったときは、前処理を強めてもう一度読むので、ダイアログの 9 px の OK / Cancel のような小さな文字も拾えます。ただし、そこで見つかったものは押さずに番号付きで `context.near` に並べるので、`mouse_click(captureId=…, element=…)` で押してください（`desktop_discover` はこの読み直しをしません）。
+- **複数見つかったとき（`TextNotUnique`）**: それらと、ほかに読めたものすべてを並べるので、目当てのラベルの下や隣に何があるかで見分けられます。返事に `context.captureId` があれば各ラベルに番号が付いているので、`mouse_click(captureId=<context.captureId>, element=<番号>)` で押します。無ければ `nth` を渡します。
+- **lease で押すとき**: `desktop_discover(target={windowTitle:"Ruffle"}, query="Start")` がもっとゆるく OCR のラベルを探し（ラベルの一部や、OCR が取り違えやすい字も拾います）、ラベル全体が合うものを先に並べます。選んだものを `desktop_act(lease)` で押します。
+- **読むたびに文字が変わるとき**: `screenshot(detail="som", windowTitle="Ruffle")` がラベルに番号を振った画像を返します。画像を見て、`mouse_click(captureId=<その captureId>, element=3)` のように番号で押します。
+
+OCR は Windows の地域設定（形式）の言語で読みます。別の言語で読ませるには `DESKTOP_TOUCH_OCR_LANG` を設定します（「[リカバリと lease](#リカバリと-lease)」を参照）。
+
 ---
 
 ## screenshot の主要パラメータ
 
 ```
-detail="image"   — PNG/WebP 画像（デフォルト）
+detail="image"   — PNG/WebP 画像
 detail="text"    — UIA 要素 JSON + clickAt 座標（画像なし、~100-300 tok）
 detail="meta"    — タイトル + 座標のみ（最軽量、~20 tok/窓）
+                   省略時: dotByDot・region・displayId のどれかがあれば "image"、無ければ "meta"
+                   （mode:"background" と diffMode:true はどちらでも画像を返す）
 dotByDot=true    — 1:1 WebP。image_px + origin = screen_px
+region={x,y,w,h} — windowTitle と一緒なら、窓の表示枠の左上（返事の origin）からの座標（ブラウザの枠を除くときに）
+                   windowTitle 無しなら、仮想スクリーンの座標
 diffMode=true    — 初回 I-frame、以降は変化した窓のみ P-frame（~160 tok）
 ```
 
@@ -292,7 +322,7 @@ UIA ブリッジの PowerShell フォールバックパスでは、`-like` パ�
 | `0` | 瞬間移動（`setPosition()` — アニメーションなし） |
 | `1〜N` | N px/秒 でアニメーション移動 |
 
-**デフォルト速度は 1500 px/秒**。環境変数 `DESKTOP_TOUCH_MOUSE_SPEED` で永続的に変更できます。
+**デフォルト速度は 3000 px/秒**。環境変数 `DESKTOP_TOUCH_MOUSE_SPEED` で永続的に変更できます。
 
 ```json
 {
@@ -302,14 +332,14 @@ UIA ブリッジの PowerShell フォールバックパスでは、`-like` パ�
       "command": "npx",
       "args": ["-y", "@harusame64/desktop-touch-mcp"],
       "env": {
-        "DESKTOP_TOUCH_MOUSE_SPEED": "3000"
+        "DESKTOP_TOUCH_MOUSE_SPEED": "5000"
       }
     }
   }
 }
 ```
 
-主な目安: `0` = テレポート、`1500` = デフォルト（ゆっくり）、`3000` = 速い、`5000` = 超速。
+主な目安: `0` = テレポート、`1500` = ゆっくり、`3000` = デフォルト、`5000` = 超速。
 
 ---
 
@@ -491,7 +521,7 @@ V2 は、座標ベースのクリックをエンティティベースの操作�
 
 | ツール | 説明 |
 |---|---|
-| `desktop_discover` | ウィンドウまたはブラウザタブを観測し、インタラクティブなエンティティを返します。raw 座標は返しません。UIA（ネイティブ）、CDP（ブラウザ）、ターミナル、GPU ビジュアルレーンに対応。`uiaClient: "classic"` で 2.0 の UI Automation クライアントで読みます（`desktop_act` を参照）。 |
+| `desktop_discover` | ウィンドウまたはブラウザタブを観測し、インタラクティブなエンティティを返します。raw 座標は返しません（`view:"debug"` か `debug:true` のときだけ、各エンティティの矩形を添えます）。UIA（ネイティブ）、CDP（ブラウザ）、ターミナル、GPU ビジュアルレーンに対応。`uiaClient: "classic"` で 2.0 の UI Automation クライアントで読みます（`desktop_act` を参照）。 |
 | `desktop_act` | `desktop_discover` が返したエンティティを操作します。実行前にリースを検証し、セマンティック diff（`entity_disappeared`、`modal_appeared`、`focus_shifted` など）を返します。`diffUnchecked` があるときは、そこに挙がった種類を diff は確かめていません。diff に無くても、起きなかったとは限りません。視覚のみの対象では、成功時に `roiCapture`（変化領域の PNG ＋ 次対象の lease なしプレビュー）を同梱でき、「結果確認」と「次対象探索」を 1 コールで完了できます（`returnCapture`: `on-change` 既定で変化時に付与 / `never` で抑止 / `always` で常時）。`uiaClient: "classic"` は、既定のクライアントで扱えない窓のために、2.0 の UI Automation クライアントで操作します。キーボードの焦点を動かします（後ろの窓が手前に出て、その間に打ったキーを取ることがあり、窓を閉じた後はユーザーがクリックするまでマウスや窓の切り替えが効かないことがあります）。忙しい窓は待ち続けます（呼び出しは 8 秒以内に返りますが、裏では動き続けます。終わるまでは次の `classic` を断り、その窓への操作は既定のクライアントでも焦点を動かしえます。返事の `uiaClient.stillRunning` がそれを言います）。クライアントは呼び出しが終わったときに手放します。 |
 
 ### クリック優先順位
@@ -501,7 +531,7 @@ V2 は、座標ベースのクリックをエンティティベースの操作�
 1. `browser_click(selector)` — Chrome / Edge（CDP 経由、リペイントで座標がずれない）
 2. `desktop_act(lease)` — ネイティブウィンドウ・ダイアログ・視覚のみの対象（`desktop_discover` 後に使用）
 3. `click_element(name | automationId)` — `desktop_act` が `ok:false` の場合の UIA フォールバック（リスト・ツリー・グリッドの項目には使わない。その Invoke は項目を開く・実行する・編集を始める）
-4. `mouse_click(x, y)` — 最終手段（`dotByDot` スクリーンショットの `captureId`、または `origin`・`scale` が必要）
+4. `mouse_click(windowTitle, text)` — UIA が中を読めない窓で、OCR で読んだラベルを押す。`mouse_click(captureId, element)` — `screenshot(detail="som")` の番号で押す。`mouse_click(x, y)` — 最終手段（`dotByDot` スクリーンショットの `captureId`、または `origin`・`scale` が必要）
 
 ### V2 を無効にする（キルスイッチ）
 

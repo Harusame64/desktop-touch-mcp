@@ -30,7 +30,7 @@ npx -y @harusame64/desktop-touch-mcp
 - **Reactive Perception Graph** — ウィンドウやブラウザタブに `lensId` を登録し、以後の action tool に渡すだけで、操作前の安全 guard と操作後の `post.perception` フィードバックを受け取れます。`screenshot` / `desktop_state` の反復を減らし、別ウィンドウへの誤入力や古い座標クリックを防ぎます。
 - **日本語/CJK 完全対応** — ウィンドウタイトル取得に Win32 `GetWindowTextW` を使用。nut-js の文字化けを回避。IME バイパス入力にも対応。
 - **3 段階トークン削減** — `detail="image"`（~443 tok）/ `detail="text"`（~100-300 tok）/ `diffMode=true`（~160 tok）を用途に応じて使い分け。視覚確認が必要な時だけ画像を送る。
-- **座標変換不要の 1:1 モード** — `dotByDot=true` で WebP 1:1 キャプチャ。画像上のピクセル座標 = 画面座標なのでスケール計算が不要。
+- **座標変換不要の 1:1 モード** — `dotByDot=true` で WebP 1:1 キャプチャ。画像上のピクセル座標 = 画面座標なのでスケール計算が不要。縮小したキャプチャやウィンドウの切り出しでも、スクリーンショットの `captureId`（または `origin`+`scale`）を `mouse_click` に渡せばサーバが座標を変換するので、1 ピクセルのずれや倍率の誤りが起きません。`captureId` なら、ウィンドウが動いていても追いかけて押します。
 - **ブラウザキャプチャのデータ削減** — `grayscale=true`、`dotByDotMaxDimension=1280`、`windowTitle + region` の部分切り出しで、ブラウザ chrome や不要な余白を除外。重いキャプチャで 50〜70% 程度の削減を狙えます。
 - **UIA アクション要素抽出** — `detail="text"` でボタン・入力欄の名前と `clickAt` 座標を JSON で返すため、画像を見なくても操作できる。
 - **Chromium スマートフォールバック** — Chrome/Edge/Brave に対して `detail="text"` を使うと、低速な UIA を自動スキップし Windows OCR を実行。`hints.chromiumGuard` + `hints.ocrFallbackFired` で経路を判別可能。
@@ -213,7 +213,7 @@ Apple Silicon の Mac（macOS 14 以降）では、同じ `npx` で macOS 用の
 | ツール | 概要 |
 |---|---|
 | `keyboard` | キー入力を送る。背面への入力（WM_CHAR）と、IME を避けるクリップボード経由に対応。 |
-| `mouse_click` / `mouse_drag` | 座標でのクリック・ドラッグ。homing と forceFocus の保護つき。 |
+| `mouse_click` / `mouse_drag` | 座標でのクリック・ドラッグ。homing と forceFocus の保護つき。`mouse_click` は OCR で読んだラベルの文字や、スクリーンショットに振った番号でも押せる。 |
 | `scroll` | 複数の方式：`raw`（ノッチ）・`to_element`・`smart`（仮想リスト）・`capture`（スティッチ）。 |
 | `click_element` | 名前/AutomationId で UIA 要素をクリックする旧来の方法（エンティティが取れないときの予備）。 |
 
@@ -297,6 +297,7 @@ mouse_click(x, y, captureId? | origin?+scale?) → 最終手段。dotByDot scree
 | ゲーム・動画プレイヤーの背面キャプチャが黒またはハング | DirectX フルスクリーン等は `PW_RENDERFULLCONTENT (flag=2)` でも再描画してくれないことがある。v1.4.4 以降、window-targeted `screenshot(detail='image')` は PrintWindow が何も返さない場合と all-black + zero-variance フレームを返した場合に BitBlt fallback へ自動で切り替わるが、PrintWindow がハングするケースは fallback されない | `screenshot({mode:'background', fullContent:false})` で旧 PrintWindow フラグに切り替え。それでも黒なら default `mode='normal'` の BitBlt fallback が画面の rect を返す (`hints.captureFallbackReason: 'printwindow-all-black'` で識別可能) |
 | UIA 呼び出しのオーバーヘッド | Rust ネイティブ: フォーカス取得 ~2ms、ツリー走査 ~100ms。PowerShell フォールバック: ~300ms | 操作前に `workspace_snapshot` で一括取得し、以降は `diffMode` で差分確認 |
 | `screenshot(detail='text')` で Chrome / WinUI3 の UIA 要素が少ない | この読みは Chromium では浅いまま（`desktop_discover` は 2.1 からページの部品を読む） | ページの部品は `desktop_discover` で。DOM ベースのクリックは `browser_open` + `browser_locate`。視覚確認のみなら `screenshot(detail="image")` |
+| サイトが `document.title` を書き換えると Chromium のタイトル判定が外れる | 判定は末尾の ` - Google Chrome` を頼りにしているが、長いタイトルでは押し出されることがある | Chromium と判定されず、ふつうのウィンドウとして UIA が走る。OCR は、UIA の操作できる要素が 0 のとき、要素が 5 未満のとき、ウィンドウのタイトルバーだけのとき、タイトルバーと「名前もパターンも無い要素 1 つ」（描画だけのキャンバス）だけのとき（`uiaSparse`）に自動で使われる。いつでも使うなら `ocrFallback='always'` |
 | レイヤーバッファの TTL | 90 秒操作なしでバッファが自動クリア → 次回 `diffMode` が I-frame になる | 長い待機後は `workspace_snapshot` で明示的にリセット |
 
 ---
