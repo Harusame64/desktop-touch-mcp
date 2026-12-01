@@ -55,6 +55,29 @@ describe("mouse_click({text}) and a Japanese access key", () => {
     }
   });
 
+  it("lists a label whose key letter (or the ー before it) is read as a look-alike as near (/code-review on #1095)", () => {
+    expect(nearOf([el("開く(0)...", 30)], "開く")).toEqual(["開く(0)..."]);
+    expect(nearOf([el("ツール(1)", 30)], "ツール")).toEqual(["ツール(1)"]);
+    expect(nearOf([el("カラ-(C)", 30)], "カラー")).toEqual(["カラ-(C)"]);
+    expect(wholeLabelMatch("開く(0)...", "開く")).toBeNull();
+  });
+
+  it("an ellipsis read as ・・・, 。。。 or .. is an ellipsis", () => {
+    for (const label of ["印刷(P)・・・", "印刷(P)。。。", "印刷(P).."]) {
+      expect(wholeLabelMatch(label, "印刷...")).toBe("key");
+      expect(wholeLabelMatch(label, "印刷")).toBe("key");
+    }
+  });
+
+  it("a query that names the key but not the ellipsis finds the label as near", () => {
+    expect(wholeLabelMatch("開く(O)...", "開く(O)")).toBe("key");
+    expect(nearOf([el("開く(O)...", 30)], "開く(O)")).toEqual(["開く(O)..."]);
+  });
+
+  it("a look-alike key is still not set aside after a Latin label (Option (1))", () => {
+    expect(nearOf([el("Option (1)", 30)], "Option")).toEqual([]);
+  });
+
   it("lists a key-bearing label equal but for OCR look-alikes as near too", () => {
     expect(nearOf([el("ツ・ル(T)", 30)], "ツール")).toEqual(["ツ・ル(T)"]);
   });

@@ -65,18 +65,31 @@ export function foldConfusable(text: string): string {
  * the access key instead (internal #452). Two consequences, accepted: a Latin label in a Japanese UI ("Bluetooth(B)")
  * keeps its key, and a one-letter parenthesis that is content after kana or kanji ("サイズ(L)") is set aside too.
  */
-const ACCESS_KEY = /(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\u30fc])\([a-z]\)(?=(?:\.{3}|・{3}|:)?$)/u;
-const ELLIPSIS = /(?:\.{3}|・{3}|:)$/u;
+const ELLIPSIS_SRC = String.raw`(?:\.{2,}|・{2,}|。{2,}|:)`;
+const ACCESS_KEY = new RegExp(String.raw`(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\u30fc])\([a-z]\)(?=${ELLIPSIS_SRC}?$)`, "u");
+/**
+ * For near only: the key letter read as a look-alike (開く(0)..., ツール(1)) and the ー before it read as "-" (カラ-(C))
+ * (/code-review on #1095).
+ */
+const ACCESS_KEY_LOOSE = new RegExp(String.raw`(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\u30fc-])\([a-z0-9|]\)(?=${ELLIPSIS_SRC}?$)`, "u");
+/** An ellipsis as OCR reads it ("...", "・・・", "。。。", "..") or a caption's colon, at the end. */
+const ELLIPSIS = new RegExp(`${ELLIPSIS_SRC}$`, "u");
+/** The ellipsis written one way, so "印刷..." finds "印刷(P)・・・"; a colon is left as it is. */
+const oneEllipsis = (t: string): string => t.replace(/(?:\.{2,}|・{2,}|。{2,})$/u, "...");
 
 /**
  * The forms a label also answers to without its access key: with and without the ellipsis or colon after it
- * ("開く(O)..." is "開く..." and "開く"). Empty when it has no key. `fold` is foldLabel or foldConfusable.
+ * ("開く(O)..." is "開く..." and "開く"), and with the key but no ellipsis ("開く(O)"). Empty when it has no key.
+ * `fold` is foldLabel or foldConfusable; with foldConfusable a look-alike key letter counts as a key too.
  */
 function withoutAccessKey(text: string, fold: (t: string) => string): string[] {
   const folded = foldLabel(text);
-  if (!ACCESS_KEY.test(folded)) return [];
-  const bare = folded.replace(ACCESS_KEY, "");
-  return [...new Set([bare, bare.replace(ELLIPSIS, "")])].map(fold);
+  const key = fold === foldConfusable ? ACCESS_KEY_LOOSE : ACCESS_KEY;
+  if (!key.test(folded)) return [];
+  const bare = folded.replace(key, "");
+  return [...new Set([oneEllipsis(bare), bare.replace(ELLIPSIS, ""), folded.replace(ELLIPSIS, "")])]
+    .filter((form) => form !== folded)
+    .map(fold);
 }
 
 /**
