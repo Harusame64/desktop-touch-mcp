@@ -7,7 +7,7 @@ import { nativeEngine } from "../engine/native-engine.js";
 import { persistCapture } from "../engine/screenshot-cache.js";
 import { pngDimensions } from "./screenshot-response.js";
 import { windowIdentityFor } from "./_capture-space.js";
-import { labelsOf, matchText, inReadingOrder, type TextTarget } from "./_text-match.js";
+import { labelsOf, matchText, inReadingOrder, SEPARATE_CONTROL_GAP, type TextTarget } from "./_text-match.js";
 
 export { foldLabel, foldConfusable, hasMatchableText, labelsOf, matchText } from "./_text-match.js";
 export type { TextCandidate, TextTarget } from "./_text-match.js";
@@ -25,6 +25,8 @@ export interface TextRead {
   reread?: true;
   /** The numbers of the labels only the second read has (all of them when the second read is the one used). */
   rereadOnly?: ReadonlySet<number>;
+  /** Labels the second read added that are not listed (past REREAD_LIST_CAP). */
+  rereadUnlisted?: number;
   /** The second read was tried and threw: its message. */
   rereadFailed?: string;
 }
@@ -39,6 +41,19 @@ function readOf(som: SomPipelineResult, text: string, nth?: number): TextRead {
   return { found: matchText(labels, text, nth), labels, som };
 }
 
+/**
+ * The first read saw something here: the label's centre is in one of the first read's labels, or it sits on the row
+ * of one closer than SEPARATE_CONTROL_GAP line heights, where labelsOf would have joined it to that label — a word
+ * the first read missed out of "Press … to begin" (/code-review on #1104).
+ */
+const firstSawIt = (l: SomElement, firsts: SomElement[]) => firsts.some((f) => {
+  if (inside(l.clickAt, f.region)) return true;
+  const h = (l.region.height + f.region.height) / 2;
+  if (Math.abs(l.clickAt.y - f.clickAt.y) >= h * 0.6) return false;
+  const gap = Math.max(f.region.x - (l.region.x + l.region.width), l.region.x - (f.region.x + f.region.width));
+  return gap < h * SEPARATE_CONTROL_GAP;
+});
+
 const inside = (p: { x: number; y: number }, r: SomElement["region"]) =>
   p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
 
@@ -51,8 +66,8 @@ export const REREAD_LIST_CAP = 10;
  * only so (internal #451, win2: ja auto and en-US on every road missed them; ja aggressive read "OK" and "Oancel").
  * The second read is inside this call, not a round trip for the caller.
  *
- * The second read may only ADD: a label whose centre lies in none of the first read's labels, where the first read saw
- * nothing. It never reinterprets what the first read saw — "Start" read out of a first-read "Press Start to begin"
+ * The second read may only ADD: a label where the first read saw nothing (`firstSawIt`: not in a first-read label, and
+ * not on its row close enough to have been joined to it). It never reinterprets what the first read saw — "Start" read out of a first-read "Press Start to begin"
  * is not added, so the whole-label rule holds (/code-review on #1104, six rounds; the user's choice, 2026-12-01). The
  * text is matched on the added labels only: one match is clicked (with a warning, mouse.ts), several are refused.
  * Every refusal lists the first read and up to REREAD_LIST_CAP added labels, those nearest the text first.
@@ -77,7 +92,7 @@ export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: 
   }
   let next = first.labels.reduce((m, l) => Math.max(m, l.id), 0);
   const added = numbered(som2)
-    .filter((l) => !first.labels.some((f) => inside(l.clickAt, f.region)))
+    .filter((l) => !firstSawIt(l, first.labels))
     .map((l) => ({ ...l, id: ++next }));
   if (added.length === 0) return first;
   const rereadOnly = new Set(added.map((l) => l.id));
@@ -90,17 +105,26 @@ export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: 
   const matchIds = new Set(onAdded.kind === "none" ? [] : onAdded.matches.map((m) => m.element));
   const nearIds = new Set(near.map((n) => n.element));
   const rank = (l: SomElement) => (matchIds.has(l.id) ? 0 : nearIds.has(l.id) ? 1 : 2);
-  const listedAdded = new Set([...added]
-    .sort((x, y) => rank(x) - rank(y) || (y.confidence ?? 0) - (x.confidence ?? 0))
-    .slice(0, REREAD_LIST_CAP)
-    .map((l) => l.id));
+  // Every match and near candidate the reply names is listed and marked, so its number can be clicked; the cap is
+  // for the rest (/code-review on #1104).
+  const listedAdded = new Set([
+    ...added.filter((l) => rank(l) < 2).map((l) => l.id),
+    ...added.filter((l) => rank(l) === 2)
+      .sort((x, y) => (y.confidence ?? 0) - (x.confidence ?? 0))
+      .slice(0, Math.max(0, REREAD_LIST_CAP - added.filter((l) => rank(l) < 2).length))
+      .map((l) => l.id),
+  ]);
   const shown = labels.filter((l) => !rereadOnly.has(l.id) || listedAdded.has(l.id));
   const candidate = (l: SomElement) => ({
     text: l.text, clickAt: { ...l.clickAt }, region: { ...l.region }, element: l.id,
     ...(Number.isFinite(l.confidence) && { confidence: l.confidence }),
   });
   const found: TextTarget = onAdded.kind === "none" ? { kind: "none", read: shown.map(candidate), near } : onAdded;
-  return { found, labels: shown, som: first.som, reread: true, rereadOnly: new Set([...rereadOnly].filter((id) => listedAdded.has(id))) };
+  return {
+    found, labels: shown, som: first.som, reread: true,
+    rereadOnly: new Set([...rereadOnly].filter((id) => listedAdded.has(id))),
+    ...(added.length > listedAdded.size && { rereadUnlisted: added.length - listedAdded.size }),
+  };
 }
 
 /**

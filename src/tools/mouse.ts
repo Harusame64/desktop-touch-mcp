@@ -734,6 +734,7 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
     ...(captureId !== undefined && { captureId }),
     ...(read.reread && { reread: "aggressive" as const }),
     ...(read.rereadFailed !== undefined && { rereadFailed: read.rereadFailed }),
+    ...(read.rereadUnlisted !== undefined && { rereadUnlisted: `${read.rereadUnlisted} more label(s) the second read found are not listed` }),
   };
   // Every label read, also when several matched: which "OK" is the one under "Printer" is told by the labels around
   // it. With matches alone, the caller asked for a text that is not there to get them (win2 on #1100: 6 of 6 runs).

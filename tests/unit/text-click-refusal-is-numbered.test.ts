@@ -360,6 +360,30 @@ describe("a text the first read misses is read once more with the aggressive pre
     expect(texts(r)).toEqual(["Press Start to begin"]);
   });
 
+  it("nor a word the first read missed between two of its labels on a row ('Press' · 'to begin') (/code-review on #1104)", async () => {
+    mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
+      ? som([{ ...el("Start", 335, 330, 0.7), region: { x: 318, y: 322, width: 34, height: 16 } }])
+      : som([
+        { ...el("Press", 290, 330, 0.8), region: { x: 270, y: 322, width: 40, height: 16 } },
+        { ...el("to begin", 390, 330, 0.8), region: { x: 360, y: 322, width: 60, height: 16 } },
+      ])));
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "Start" }));
+    expect(mockClick).not.toHaveBeenCalled();
+    expect(r.code).toBe("TextNotFound");
+  });
+
+  it("every added match a refusal names has a number that clicks, past the cap of 10 (/code-review on #1104)", async () => {
+    const oks = Array.from({ length: 12 }, (_, i) => el("OK", 60 + (i % 6) * 90, 320 + Math.floor(i / 6) * 40, 0.5));
+    mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive" ? som(oks) : auto()));
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" }));
+    expect(r.code).toBe("TextNotUnique");
+    expect(r.context.matches).toHaveLength(12);
+    const last = r.context.matches[11];
+    const picked = reply(await mouseClickHandler({ ...CLICK, captureId: r.context.captureId, element: last.element } as never));
+    expect(picked.ok).toBe(true);
+    expect(mockMove).toHaveBeenLastCalledWith(last.clickAt.x, last.clickAt.y, 0);
+  });
+
   it("a second-read label in a place the first read left empty is clicked; one inside a first-read label is not", async () => {
     mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
       ? som([el("OK", 330, 330, 0.6), el("Cancel", 410, 330, 0.6)])
