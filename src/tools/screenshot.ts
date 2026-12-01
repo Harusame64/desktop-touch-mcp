@@ -8,7 +8,7 @@ import { getWindows } from "../engine/nutjs.js";
 import { enumMonitors, getVirtualScreen, getWindowTitleW, getWindowRectByHwnd, enumWindowsInZOrder, getWindowRenderState } from "../engine/win32.js";
 import { getUiElements, extractActionableElements, WINUI3_CLASS_RE, detectUiaBlind, uiaReadIsSparse } from "../engine/uia-bridge.js";
 import type { UiElementsResult } from "../engine/uia-bridge.js";
-import { recognizeWindow, recognizeWindowByHwnd, ocrWordsToLines, ocrWordsToActionable, runOcr, mergeNearbyWords, undoTextAngle, ocrCaptureOptions, runSomPipeline, snapToDictionary, detectOcrLanguage, ocrLanguageWarning } from "../engine/ocr-bridge.js";
+import { recognizeWindow, recognizeWindowByHwnd, ocrWordsToLines, ocrWordsToActionable, runOcr, mergeNearbyWords, undoTextAngle, ocrCaptureOptions, runSomPipeline, snapToDictionary, detectOcrLanguage, ocrLanguageWarning, FRAME_UNMAPPED_WARNING } from "../engine/ocr-bridge.js";
 import type { OcrDictionaryEntry, OcrWord } from "../engine/ocr-bridge.js";
 import { WindowExcludedError } from "../engine/tool-exclusion.js";
 import { refuseIfFrozen, WindowFrozenError } from "../engine/window-frozen.js";
@@ -967,9 +967,11 @@ export const screenshotHandler = async (args: {
             if (handlePinned && pinnedRegion === null) {
               throw new Error("target_rect_unreadable: the named window could not be placed, so it was not OCR'd");
             }
-            const { words, origin } = pinnedRegion !== null
+            const ocrRead = pinnedRegion !== null
               ? await recognizeWindowByHwnd(targetHwnd!, pinnedRegion, ocrLanguage)
               : await recognizeWindow(titleKey, ocrLanguage);
+            const { words, origin } = ocrRead;
+            if (ocrRead.frameUnmapped) hints.warnings = [...(hints.warnings ?? []), FRAME_UNMAPPED_WARNING];
             // Convert words to screen-absolute coords so snapToDictionary locality
             // filter aligns with UIA boundingRect (also screen-absolute).
             const screenAbsWords = words.map((w) => ({
@@ -1571,7 +1573,9 @@ export const screenshotOcrHandler = async ({
     // Internal #246: a WGC frame covers the visible frame, not the rect; map through what it covers.
     // When the frame cannot be read or its shape is not the capture's, the rect, as before #246.
     // The frame's own size for the shape check: the OCR scale rounds each side on its own (/code-review on #1085).
-    const frame = capturedFrameRect(win.hwnd, captured.source, win.region, captured.sourceSize ?? captured) ?? win.region;
+    const mappedFrame = capturedFrameRect(win.hwnd, captured.source, win.region, captured.sourceSize ?? captured);
+    const frame = mappedFrame ?? win.region;
+    if (mappedFrame === null && captured.source === "wgc") ocrWarnings.push(FRAME_UNMAPPED_WARNING); // internal #457
     origin.x = frame.x;
     origin.y = frame.y;
     const scaleX = frame.width / captured.width;

@@ -513,11 +513,16 @@ export function _resetOcrLanguageUsedForTest(): void {
  * responsible for supplying the window's screen-coordinate region (typically
  * obtained at the same time the hwnd was resolved).
  */
+/** Internal #457: the warning when a WGC frame could not be mapped and its words went through the window rect. */
+export const FRAME_UNMAPPED_WARNING =
+  "The capture's visible frame could not be placed (the window moved, or its frame could not be read), so the OCR " +
+  "positions were mapped through the window rectangle and may be off by its border (about 7 px): read again before clicking.";
+
 export async function recognizeWindowByHwnd(
   hwnd: unknown,
   region: { x: number; y: number; width: number; height: number },
   language = detectOcrLanguage(),
-): Promise<{ words: OcrWord[]; origin: { x: number; y: number } }> {
+): Promise<{ words: OcrWord[]; origin: { x: number; y: number }; frameUnmapped?: true }> {
   // R3 tool-exclusion: parity with runSomPipeline — refuse to capture+OCR a key-locker window by
   // explicit hwnd (defense-in-depth; the current caller passes a focus-derived, already-filtered
   // hwnd, but the guard keeps this by-hwnd capture primitive from becoming a future bypass). Only a
@@ -537,7 +542,8 @@ export async function recognizeWindowByHwnd(
   // machine); map its words through what it covers. Unreadable, moved, or not the capture's shape →
   // the rect, as before. The shape is the frame's own size: the OCR scale rounds each side on its own, and
   // on a short window that alone is past the 0.5 % the check allows (/code-review on #1085).
-  const frame = capturedFrameRect(hwnd, captured.source, region, captured.sourceSize ?? captured) ?? region;
+  const mapped = capturedFrameRect(hwnd, captured.source, region, captured.sourceSize ?? captured);
+  const frame = mapped ?? region;
   origin.x = frame.x;
   origin.y = frame.y;
 
@@ -561,7 +567,8 @@ export async function recognizeWindowByHwnd(
   // Merge adjacent characters that Windows OCR split into individual words, in the engine's frame; then turn the
   // merged rects back onto the ink.
   const words = undoTextAngle(mergeNearbyWords(scaledWords), deskew, { scaleX, scaleY, offsetX: 0, offsetY: 0 });
-  return { words, origin };
+  // A WGC frame mapped through the rect is off by the border (~7 px; internal #457): said, not silent.
+  return { words, origin, ...(mapped === null && captured.source === "wgc" && { frameUnmapped: true as const }) };
 }
 
 /** Windows OCR reads UI text best at about 1.5× its size on a 96-dpi screen (win2 on #1070's spike: 80 labels). */
@@ -607,7 +614,7 @@ export function ocrCaptureOptions(hwnd: unknown): { scaleBy: (width: number, hei
 export async function recognizeWindow(
   windowTitle: string,
   language = detectOcrLanguage()
-): Promise<{ words: OcrWord[]; origin: { x: number; y: number } }> {
+): Promise<{ words: OcrWord[]; origin: { x: number; y: number }; frameUnmapped?: true }> {
   const wins = enumWindowsInZOrder();
   const win = wins.find((w) => w.title.toLowerCase().includes(windowTitle.toLowerCase()));
   if (!win) throw new Error(`Window not found: "${windowTitle}"`);
