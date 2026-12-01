@@ -183,6 +183,11 @@ describe("a text click that clicks nothing hands back a numbered read", () => {
       { element: 3, text: "OK", clickAt: { x: 192, y: 343 }, region: { x: 182, y: 337, width: 21, height: 12 }, confidence: 0.63 },
       { element: 4, text: "OK", clickAt: { x: 412, y: 343 }, region: { x: 402, y: 337, width: 21, height: 12 }, confidence: 0.63 },
     ]);
+    // Every label read too, so "under Printer" can be told without another read (win2 on #1100).
+    expect(r.context.read.map((c: { element: number; text: string }) => [c.element, c.text])).toEqual([
+      [1, "P「inte「"], [2, "Scanner"], [3, "OK"], [4, "OK"],
+    ]);
+    expect(r.context.read[0].region).toEqual({ x: 182, y: 294, width: 21, height: 12 });
     const picked = reply(await mouseClickHandler({ ...CLICK, captureId: r.context.captureId, element: 3 } as never));
     expect(picked.ok).toBe(true);
     expect(mockMove).toHaveBeenCalledWith(192, 343, 0);

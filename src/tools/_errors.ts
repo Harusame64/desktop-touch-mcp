@@ -691,7 +691,7 @@ const SUGGESTS: Record<string, string[]> = {
     "Text that is part of a longer label is not matched; a label UI Automation can see is clicked by click_element.",
   ],
   TextNotUnique: [
-    "When context.captureId is present, click one of context.matches by its element number with mouse_click({captureId: context.captureId, element}) — pick by region (which one is under or beside the label you mean); otherwise pass nth (1-based, top to bottom then left to right).",
+    "When context.captureId is present, click one of context.matches by its element number with mouse_click({captureId: context.captureId, element}) — pick by region against the labels in context.read (which one is under or beside the label you mean); otherwise pass nth (1-based, top to bottom then left to right).",
   ],
   CaptureWindowGone: [
     "Nothing was clicked: the window the capture was of is gone (closed, or its handle now names another window), so no window holds the image's pixels.",

@@ -474,7 +474,7 @@ export const CLICK_TEXT_TEXT =
   "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: each " +
   "label's element number, text, clickAt, region and OCR confidence; context.near: labels equal but for the OCR's " +
   "o/0, l/1/i, or for a Japanese access key such as 'ヘルプ(H)'). When several match, nothing is clicked and " +
-  "context.matches lists them. When the reply has context.captureId (the read was saved with its numbers), click one by " +
+  "context.matches lists them, and context.read every label read (to tell them apart by what is around them). When the reply has context.captureId (the read was saved with its numbers), click one by " +
   "its number with mouse_click({captureId: context.captureId, element}) — chosen by its place or despite garbled text; " +
   "otherwise call again with its text or nth. Not with x/y, captureId, origin or fixId.";
 
@@ -727,6 +727,15 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
     ? ` To click one of them by its number, call mouse_click({captureId: "${captureId}", element: N}).`
     : "";
   const withCapture = captureId !== undefined ? { captureId } : {};
+  // Every label read, also when several matched: which "OK" is the one under "Printer" is told by the labels around
+  // it. With matches alone, the caller asked for a text that is not there to get them (win2 on #1100: 6 of 6 runs).
+  const all = () => {
+    const l = listed(read.labels.map((el) => ({
+      text: el.text, clickAt: el.clickAt, region: el.region, element: el.id,
+      ...(el.confidence !== undefined && { confidence: el.confidence }),
+    })));
+    return { read: l.list, ...(l.cut && { readCut: l.cut }) };
+  };
   const listed = (cs: TextCandidate[]) => ({
     list: cs.slice(0, TEXT_LIST_CAP).map(brief),
     ...(cs.length > TEXT_LIST_CAP && { cut: `${cs.length - TEXT_LIST_CAP} more not listed` }),
@@ -746,13 +755,13 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
   if (found.kind === "nth_out_of_range") {
     return failCode("InvalidArgs",
       `mouse_click: Nothing was clicked: nth ${found.nth} of ${found.matches.length} label(s) reading ${JSON.stringify(text)} on ${where}.${next}`,
-      { context: { text, nth: found.nth, ...withCapture, matches: listed(found.matches).list, ...(listed(found.matches).cut && { matchesCut: listed(found.matches).cut }) } });
+      { context: { text, nth: found.nth, ...withCapture, matches: listed(found.matches).list, ...(listed(found.matches).cut && { matchesCut: listed(found.matches).cut }), ...all() } });
   }
   const matches = listed(found.matches);
   return failWith(
     new Error(`TextNotUnique: ${found.matches.length} labels on ${where} read ${JSON.stringify(text)}. Nothing was clicked.${next || " Pass nth to pick one."}`),
     "mouse_click",
-    { text, hwnd: String(win.hwnd), ...withCapture, matches: matches.list, ...(matches.cut && { matchesCut: matches.cut }) },
+    { text, hwnd: String(win.hwnd), ...withCapture, matches: matches.list, ...(matches.cut && { matchesCut: matches.cut }), ...all() },
   );
 }
 
