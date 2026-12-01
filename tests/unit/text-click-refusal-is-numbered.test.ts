@@ -5,7 +5,7 @@
  *
  * The screenshot cache is the real one, in a temporary folder; the window, the OCR and the pointer are mocked.
  */
-import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, vi, beforeEach, beforeAll, afterAll, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -103,7 +103,8 @@ vi.mock(import("../../src/engine/native-engine.js"), async (importOriginal) => {
 });
 vi.mock(import("../../src/engine/ocr-bridge.js"), async (importOriginal) => {
   const actual = await importOriginal();
-  return { ...actual, runSomPipeline: mockSom, detectOcrLanguage: () => "ja" };
+  // The real language rule: ocrLanguageWarning reads the real one, so the two must agree on any machine's locale.
+  return { ...actual, runSomPipeline: mockSom };
 });
 
 import { mouseClickHandler } from "../../src/tools/mouse.js";
@@ -484,4 +485,26 @@ describe("a text the first read misses is read once more with the aggressive pre
     expect(r.context.readCut).toContain("11 more not listed");
   });
 
+});
+
+describe("the text-click reply says when DESKTOP_TOUCH_OCR_LANG is not in use (internal #460)", () => {
+  const saved = process.env.DESKTOP_TOUCH_OCR_LANG;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.DESKTOP_TOUCH_OCR_LANG;
+    else process.env.DESKTOP_TOUCH_OCR_LANG = saved;
+  });
+
+  it("a refusal carries the notice in context.ocrLanguage", async () => {
+    process.env.DESKTOP_TOUCH_OCR_LANG = "en_US";
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "Nothing" }));
+    expect(r.code).toBe("TextNotFound");
+    expect(r.context.ocrLanguage).toMatch(/^ocr_language_config_ignored/);
+  });
+
+  it("a click carries it in hints.warnings", async () => {
+    process.env.DESKTOP_TOUCH_OCR_LANG = "en_US";
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "Scanner" }));
+    expect(r.ok).toBe(true);
+    expect(JSON.stringify(r)).toContain("ocr_language_config_ignored");
+  });
 });

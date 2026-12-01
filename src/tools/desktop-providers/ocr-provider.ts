@@ -69,7 +69,13 @@ export async function fetchOcrCandidates(
 
   try {
     const { runSomPipeline } = await import("../../engine/ocr-bridge.js");
-    const somResult = await runSomPipeline(windowTitle, hwnd, detectOcrLanguage(), 2, "auto", false, dictionary, roi);
+    const lang = detectOcrLanguage();
+    const somResult = await runSomPipeline(windowTitle, hwnd, lang, 2, "auto", false, dictionary, roi);
+    // The language read with, when it is not the one asked for or DESKTOP_TOUCH_OCR_LANG is not in use (internal #460):
+    // its code, as the lane's other warnings are codes.
+    const { ocrLanguageWarning } = await import("../../engine/ocr-bridge.js");
+    const langCode = ocrLanguageWarning(lang)?.split(":")[0];
+    if (langCode) hwndWarnings.push(langCode);
     // The handle the capture resolved — the one every entity below carries as `originHwnd` — beside
     // the one it was asked for, so a row shows the day those two differ.
     const read = { ...asked, resolvedHwnd: somResult.resolvedHwnd ?? null, elementCount: somResult.elements.length };

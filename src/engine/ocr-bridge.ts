@@ -314,18 +314,66 @@ function mergeLines(lines: OcrWord[][], gapThreshold: number): OcrWord[] {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Detect the best OCR language from the Windows system locale via
- * Intl.DateTimeFormat().resolvedOptions().locale (reads OS preferred language).
+ * The OCR language: DESKTOP_TOUCH_OCR_LANG when set (and Windows has an OCR pack for it), otherwise the locale's
+ * via Intl.DateTimeFormat().resolvedOptions().locale (on Windows, the regional-format locale).
  *
- * Returns the BCP-47 primary tag verbatim (e.g. "ja", "en", "zh") so
+ * Returns DESKTOP_TOUCH_OCR_LANG as language-script-region (e.g. "en-US"), or the locale's primary tag (e.g. "ja") so
  * win-ocr.exe / Windows.Media.Ocr can resolve it against whichever language
  * packs the OS actually has installed. Falls back to "en" only when the locale
  * is empty (extremely rare; happens with stripped-down container images).
  */
 export function detectOcrLanguage(): string {
+  // Internal #460: DESKTOP_TOUCH_OCR_LANG picks the language for every OCR road (an English app on a Japanese
+  // machine), unless an OCR with it showed that Windows has no pack for it: then the locale, as without it.
+  const wanted = configuredOcrLanguage();
+  if (wanted !== undefined && !ocrLanguageMissing.has(wanted.toLowerCase())) return wanted;
   const locale = Intl.DateTimeFormat().resolvedOptions().locale;
   const primary = locale.split("-")[0]?.toLowerCase();
   return primary || "en";
+}
+
+/** The environment variable that sets the OCR language (BCP-47, e.g. "en-US" or "en"). */
+export const OCR_LANGUAGE_ENV = "DESKTOP_TOUCH_OCR_LANG";
+
+/**
+ * DESKTOP_TOUCH_OCR_LANG when it is a well-formed BCP-47 tag, canonicalised; else undefined. Checked here, before any
+ * read, with the runtime's own BCP-47 parser: a tag Windows would refuse ("en-US-US") never reaches win-ocr, so no
+ * read fails on it and nothing is decided from a failure (/code-review on #1106).
+ */
+function configuredOcrLanguage(): string | undefined {
+  const raw = process.env[OCR_LANGUAGE_ENV]?.trim();
+  if (!raw) return undefined;
+  try {
+    // Language, script and region only: extensions and variants ("-u-…", "en-US-posix") are not engine names, and
+    // Windows' Language may refuse them (/code-review on #1106).
+    const l = new Intl.Locale(Intl.getCanonicalLocales(raw)[0]!);
+    return [l.language, l.script, l.region].filter((p) => p !== undefined).join("-");
+  } catch {
+    return undefined;
+  }
+}
+
+/** Languages asked for by DESKTOP_TOUCH_OCR_LANG that an OCR read with another engine (no pack installed). */
+const ocrLanguageMissing = new Set<string>();
+
+/**
+ * While DESKTOP_TOUCH_OCR_LANG is set but not in use — not a well-formed language tag, or with no OCR pack installed
+ * (an OCR with it was read by another language's engine) — the reason, for every OCR reply to carry; null otherwise. Said on every reply rather than once: a
+ * setting that is silently not in effect is the failure this switch exists to prevent (win2 and /code-review on #1106).
+ */
+export function ocrLanguageConfigNotice(): string | null {
+  const raw = process.env[OCR_LANGUAGE_ENV]?.trim();
+  if (!raw) return null;
+  const wanted = configuredOcrLanguage();
+  const using = detectOcrLanguage();
+  if (wanted === undefined) {
+    return `ocr_language_config_ignored: ${OCR_LANGUAGE_ENV}='${raw}' is not a language tag (like 'en-US'), so the server's OCR language is '${using}'.`;
+  }
+  if (ocrLanguageMissing.has(wanted.toLowerCase())) {
+    return `ocr_language_config_ignored: Windows has no OCR engine for ${OCR_LANGUAGE_ENV}='${raw}', so the server's OCR language is '${using}'. ` +
+      `Add the language's OCR pack (Settings > Time & language > Language & region > its options > Optical character recognition), then restart the server.`;
+  }
+  return null;
 }
 
 /**
@@ -345,9 +393,28 @@ export async function runOcr(pngBase64: string, language = detectOcrLanguage()):
   const parsed = JSON.parse(output) as {
     words?: OcrWord[]; error?: string; language?: unknown; textAngle?: unknown; imageWidth?: unknown; imageHeight?: unknown;
   };
-  if (parsed.error) throw new Error(parsed.error);
+  if (parsed.error) {
+    // A well-formed DESKTOP_TOUCH_OCR_LANG tag Windows still refuses: said, naming the setting, instead of a bare
+    // WinRT message. Nothing is dropped on an error — an error can be the image's too (/code-review on #1106).
+    const wanted = configuredOcrLanguage();
+    if (wanted !== undefined && wanted.toLowerCase() === language.toLowerCase()) {
+      throw new Error(`Windows OCR refused ${OCR_LANGUAGE_ENV}='${process.env[OCR_LANGUAGE_ENV]?.trim()}' (${parsed.error.trim()}): unset it, or set a language Windows OCR supports such as 'en-US'.`);
+    }
+    throw new Error(parsed.error);
+  }
   // Keyed case-blind; an exe that does not say clears the entry rather than leave another read's answer (agy on #961).
-  if (typeof parsed.language === "string" && parsed.language !== "") ocrEngineLanguage.set(language.toLowerCase(), parsed.language);
+  if (typeof parsed.language === "string" && parsed.language !== "") {
+    ocrEngineLanguage.set(language.toLowerCase(), parsed.language);
+    // The configured language has no engine: later reads use the locale's (internal #460). This read already went
+    // through win-ocr's own fallback, and its warning (ocrLanguageWarning) says so.
+    const wanted = configuredOcrLanguage();
+    // Another language, or another script of it (zh-Hant read by zh-Hans), counts; another region does not: an English
+    // engine of another region (en-GB for en-US) still reads English better than the locale's, and ocrLanguageWarning
+    // names the region (/code-review on #1106).
+    if (wanted !== undefined && wanted.toLowerCase() === language.toLowerCase() && !sameLanguageAndScript(language, parsed.language)) {
+      ocrLanguageMissing.add(wanted.toLowerCase());
+    }
+  }
   else ocrEngineLanguage.delete(language.toLowerCase());
   const words = withEngineLines(parsed.words ?? []);
   // An older win-ocr.exe sends no angle, and a straight read needs no turn: the rects are used as they are.
@@ -467,6 +534,33 @@ export function ocrLanguageUsed(requested: string): string | undefined {
   return ocrEngineLanguage.get(requested.toLowerCase());
 }
 
+/** Macrolanguages Windows names by an individual language: Norwegian 'no' is served by the 'nb' engine. */
+const OCR_LANGUAGE_ALIASES: Record<string, string> = { no: "nb" };
+
+/** The two primary subtags differ only by an alias ('no' and 'nb'): the same engine, not a fallback (/code-review on #1106). */
+function aliasOnly(requested: string, used: string): boolean {
+  const p = (t: string) => t.toLowerCase().split("-")[0]!;
+  return p(requested) !== p(used) && (OCR_LANGUAGE_ALIASES[p(requested)] ?? p(requested)) === (OCR_LANGUAGE_ALIASES[p(used)] ?? p(used));
+}
+
+/**
+ * The same language and script, regions aside, with the script each tag implies (`zh-TW` is Hant, `zh-Hans-CN` Hans;
+ * `sr` is Cyrl): another region of the same language and script reads it, another script does not (/code-review on
+ * #1106). A tag the runtime cannot parse compares by its primary subtag.
+ */
+function sameLanguageAndScript(requested: string, used: string): boolean {
+  const key = (tag: string): string => {
+    try {
+      const m = new Intl.Locale(tag).maximize();
+      return `${OCR_LANGUAGE_ALIASES[m.language] ?? m.language}-${m.script ?? ""}`;
+    } catch {
+      const p = tag.toLowerCase().split("-")[0]!;
+      return `${OCR_LANGUAGE_ALIASES[p] ?? p}-`;
+    }
+  };
+  return key(requested) === key(used);
+}
+
 /**
  * The same language when one tag extends the other ('en' and 'en-US', 'zh' and 'zh-Hans-CN'). Script subtags
  * are set aside first, since Windows names its engines with them and callers mostly do not: 'zh-CN' read by
@@ -493,15 +587,25 @@ function sameOcrLanguage(requested: string, used: string): boolean {
  */
 export function ocrLanguageWarning(requested: string): string | null {
   const used = ocrEngineLanguage.get(requested.toLowerCase());
-  if (used === undefined || sameOcrLanguage(requested, used)) return null;
-  return `ocr_language_fallback: no Windows OCR pack is installed for '${requested}', so the text was read ` +
+  if (used === undefined || (sameOcrLanguage(requested, used) || (sameLanguageAndScript(requested, used) && aliasOnly(requested, used)))) {
+    // Read with the server's own language while DESKTOP_TOUCH_OCR_LANG is set but not in use, or asked for that tag
+    // and it was dropped during this read (its pack is missing: the read itself found it): why (internal #460).
+    const asked = requested.toLowerCase();
+    return asked === detectOcrLanguage().toLowerCase() || ocrLanguageMissing.has(asked) ? ocrLanguageConfigNotice() : null;
+  }
+  // Read with another engine — and, when the server's language was asked for while the setting is not in use, why
+  // that was the language asked for.
+  const notice = requested.toLowerCase() === detectOcrLanguage().toLowerCase() ? ocrLanguageConfigNotice() : null;
+  const fallback = `ocr_language_fallback: no Windows OCR pack is installed for '${requested}', so the text was read ` +
     `with the '${used}' engine and may be misread. The user can add the pack in Settings > Time & language > ` +
     `Language & region > the language's options > Optical character recognition.`;
+  return notice !== null ? `${fallback} ${notice}` : fallback;
 }
 
 /** Test seam: forget what win-ocr reported. */
 export function _resetOcrLanguageUsedForTest(): void {
   ocrEngineLanguage.clear();
+  ocrLanguageMissing.clear();
 }
 
 /** Internal #457: the warning when a WGC frame could not be placed and its words went through the window rect. */
@@ -997,7 +1101,7 @@ export function findOcrWindowsByTitle(windowTitle: string): WindowZInfo[] {
  *
  * @param windowTitle      Partial window title (same matching convention as UIA calls).
  * @param hwnd             Optional HWND (bigint) — uses enumWindowsInZOrder when null.
- * @param ocrLang          BCP-47 language tag (default: auto-detected from system locale).
+ * @param ocrLang          BCP-47 language tag (default: DESKTOP_TOUCH_OCR_LANG, else the system locale).
  * @param scale            Base upscale factor for OCR preprocessing: 1..4 (default 2).
  * @param preprocessPolicy Controls effective scale selection strategy (default "auto").
  *   "auto"       — current behaviour: clamp to 1 on OOM (>8MP) or high-DPI (≥144dpi).

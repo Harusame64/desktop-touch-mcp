@@ -145,6 +145,9 @@
     "DESKTOP_TOUCH_NATIVE_WINEVENTS": [
       "src:ts"
     ],
+    "DESKTOP_TOUCH_OCR_LANG": [
+      "src:ts"
+    ],
     "DESKTOP_TOUCH_PERCEPTION_DEBUG_RESOURCES": [
       "src:ts"
     ],
@@ -367,7 +370,8 @@
     "trim": "unclassified",
     "some": "unclassified",
     "DESKTOP_TOUCH_ENABLE_DIRTY_RECTS": "axis",
-    "DESKTOP_TOUCH_MCP_KEEP_RELEASES": "tuning"
+    "DESKTOP_TOUCH_MCP_KEEP_RELEASES": "tuning",
+    "DESKTOP_TOUCH_OCR_LANG": "tuning"
   },
   "allowDynamic": [
     "src/utils/launch.ts:name"
@@ -405,6 +409,7 @@
     "DESKTOP_TOUCH_MCP_KEEP_RELEASES",
     "DESKTOP_TOUCH_MCP_OFFLINE_FALLBACK",
     "DESKTOP_TOUCH_MOUSE_SPEED",
+    "DESKTOP_TOUCH_OCR_LANG",
     "DESKTOP_TOUCH_REQUIRE_DESTINATION",
     "DESKTOP_TOUCH_RESOLVE_LOG_RAW",
     "DESKTOP_TOUCH_SCREENSHOTS_DIR",

@@ -102,7 +102,7 @@ import type { VisualMotionObservation } from "./_input-pipeline.js";
 import { shouldReturnRoiCapture, type ReturnCaptureMode } from "./_roi-capture-gate.js";
 import { filterDirtyRectsToWindow, boundingBox, clampRectToWindow, resolveFoldOcrRoi } from "./_roi-region.js";
 import { buildRoiPreviewEntities, somElementsToCandidates } from "./_roi-preview.js";
-import { runSomPipeline } from "../engine/ocr-bridge.js";
+import { runSomPipeline, detectOcrLanguage } from "../engine/ocr-bridge.js";
 import { productionRereadStale } from "./_stale-reread.js";
 import { productionWindowIdentity } from "./_window-identity.js";
 import type { Rect, UiEntityCandidate } from "../engine/vision-gpu/types.js";
@@ -1787,7 +1787,7 @@ async function buildRoiCapture(
   try {
     // S4 — OCR only the ROI crop. hwnd is provided so the empty windowTitle is
     // unused; no UIA dictionary (visual-only target has no UIA candidates).
-    const som = await runSomPipeline("", hwnd, "ja", 2, "auto", false, [], roi);
+    const som = await runSomPipeline("", hwnd, detectOcrLanguage(), 2, "auto", false, [], roi);
     return assembleRoiCaptureFromSom(som, roi, source, facade, viewId);
   } catch (err) {
     // OCR is best-effort; never break the act envelope on a pipeline failure.
@@ -1936,7 +1936,7 @@ function buildFoldPostSnapshot(
     if (gatePassed) {
       const ocrRoi = resolveFoldOcrRoi(roiBbox, windowRect);
       try {
-        const som = await runSomPipeline("", hwnd, "ja", 2, "auto", false, [], ocrRoi);
+        const som = await runSomPipeline("", hwnd, detectOcrLanguage(), 2, "auto", false, [], ocrRoi);
         roiCapture = assembleRoiCaptureFromSom(som, ocrRoi, "frame_diff", facade, viewId);
       } catch (err) {
         // roiCapture OCR is best-effort; never break the act on a pipeline failure.
@@ -2108,6 +2108,7 @@ export function registerDesktopTools(server: McpServer): void {
       "visual_provider_unavailable / visual_provider_warming → server retried once (~200ms); if still warned, continue with structured lane or retry later;",
       "uia/terminal_provider_failed → use V1 tools (click_element / terminal(action='read'));",
       "uia_blind_single_pane / uia_blind_too_few_elements → target is PWA/Electron/canvas; try view=debug for visual lane hints, or fall back to screenshot(ocrFallback=always);",
+      "ocr_language_fallback / ocr_language_config_ignored → the OCR lane read with another language than asked (no OCR pack for it, or DESKTOP_TOUCH_OCR_LANG not a usable tag): text in that language may be misread; screenshot(detail='ocr') says which;",
       "visual_not_attempted → GPU backend unavailable; use V1 screenshot+mouse_click or wait and retry;",
       "visual_attempted_empty → visual lane ran but produced no stable candidates; consider screenshot(ocrFallback=always) or V1 tools;",
       "visual_attempted_empty_cdp_fallback → CDP failed and visual also empty (browser); check --remote-debugging-port on the port the tab was opened on (browser_open's port, 9222 by default; after a server restart, call browser_open with that port again) and retry;",

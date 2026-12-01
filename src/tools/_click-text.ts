@@ -29,6 +29,8 @@ export interface TextRead {
   rereadMatched?: true;
   /** Labels the second read added that are not listed (past REREAD_LIST_CAP). */
   rereadUnlisted?: number;
+  /** The OCR language the reads asked for (for ocrLanguageWarning). */
+  language?: string;
   /** The second read was tried and threw: its message. */
   rereadFailed?: string;
 }
@@ -80,12 +82,22 @@ export const REREAD_LIST_CAP = 10;
  */
 export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: string, nth?: number): Promise<TextRead> {
   const lang = detectOcrLanguage();
+  const read = await findWith(lang, hwnd, windowTitle, text, nth);
+  // The language of the read the reply is about: the first's, or the reread's when the reply carries it — the reread
+  // asks again, since the first read may have dropped a DESKTOP_TOUCH_OCR_LANG tag with no pack (win2 / codex on #1106).
+  return { ...read, language: read.reread ? read.language ?? lang : lang };
+}
+
+async function findWith(lang: string, hwnd: bigint, windowTitle: string, text: string, nth?: number): Promise<TextRead> {
   const first = readOf(await runSomPipeline(windowTitle, hwnd, lang), text, nth);
   if (first.found.kind !== "none") return first;
   if (!nativeEngine?.preprocessImage || !first.som.origin) return first;
   let som2: SomPipelineResult;
+  let lang2: string;
   try {
-    som2 = await runSomPipeline(windowTitle, hwnd, lang, 2, "aggressive");
+    // Asked again, not `lang`: the first read may have dropped a DESKTOP_TOUCH_OCR_LANG tag with no pack (win2 on #1106).
+    lang2 = detectOcrLanguage();
+    som2 = await runSomPipeline(windowTitle, hwnd, lang2, 2, "aggressive");
   } catch (e) {
     return { ...first, rereadFailed: e instanceof Error ? e.message : String(e) };
   }
@@ -121,7 +133,7 @@ export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: 
     .map((c) => ("id" in c ? candidate(c) : c));
   return {
     found: { kind: "none", read: shown.map(candidate), near },
-    labels: shown, som: first.som, reread: true,
+    labels: shown, som: first.som, reread: true, language: lang2,
     rereadOnly: new Set([...rereadOnly].filter((id) => listed.has(id))),
     ...(byRank.some(reads) && { rereadMatched: true as const }),
     ...(added.length > listed.size && { rereadUnlisted: added.length - listed.size }),

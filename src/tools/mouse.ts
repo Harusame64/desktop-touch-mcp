@@ -28,7 +28,7 @@ import { ok } from "./_types.js";
 import type { ToolResult } from "./_types.js";
 import { failWith, failCode, failArgs } from "./_errors.js";
 import { findTextOnWindow, saveTextRead, hasMatchableText, type TextTarget, type TextCandidate, type TextRead } from "./_click-text.js";
-import { findOcrWindowsByTitle } from "../engine/ocr-bridge.js";
+import { findOcrWindowsByTitle, ocrLanguageWarning } from "../engine/ocr-bridge.js";
 import { parseWindowHandle } from "../engine/aim.js";
 import { pixelsAtPoint } from "./_capture-patch.js";
 import { loadCaptureSpace, imagePointToScreen, captureWindowNow, type CaptureSpace, type CaptureWindowNow } from "./_capture-space.js";
@@ -730,7 +730,9 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
   const next = captureId !== undefined
     ? ` To click one of them by its number, call mouse_click({captureId: "${captureId}", element: N}).`
     : "";
+  const langWarning = read.language !== undefined ? ocrLanguageWarning(read.language) : null; // internal #357 / #460
   const withCapture = {
+    ...(langWarning !== null && { ocrLanguage: langWarning }),
     ...(captureId !== undefined && { captureId }),
     ...(read.reread && { reread: "aggressive" as const }),
     ...(read.rereadFailed !== undefined && { rereadFailed: read.rereadFailed }),
@@ -938,6 +940,8 @@ export const mouseClickHandler = async ({
       if (found.kind !== "one") return textNotClicked(found, text, win, read);
       x = found.target.clickAt.x; y = found.target.clickAt.y;
       byText = { text, read: found.target.text, nth: found.nth, of: found.of };
+      const langWarning = read.language !== undefined ? ocrLanguageWarning(read.language) : null; // internal #357 / #460
+      if (langWarning !== null) textWarnings.push(langWarning);
       textPinned = win.hwnd;
       // Case and width are folded (the OCR varies on them), so "START" can click a label read "Start": said, so a caller
       // who meant another label that reads differently (a pixel-font START read "STRRT") can tell (win2 on #1087).

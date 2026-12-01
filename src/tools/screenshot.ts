@@ -167,7 +167,7 @@ export const screenshotSchema = {
   ocrLanguage: z
     .string()
     .optional()
-    .describe("BCP-47 language tag for the OCR engine (e.g. 'ja', 'en-US'). Auto-detects from system locale when omitted. Used when detail='text' (OCR fallback), 'som' or 'ocr'. With no OCR pack installed for it, Windows reads with another installed language and hints.warnings says so (ocr_language_fallback)."),
+    .describe("BCP-47 language tag for the OCR engine (e.g. 'ja', 'en-US'). When omitted: the server's OCR language (DESKTOP_TOUCH_OCR_LANG, else the system locale). Used when detail='text' (OCR fallback), 'som' or 'ocr'. With no OCR pack installed for it, Windows reads with another installed language and hints.warnings says so (ocr_language_fallback)."),
   preprocessPolicy: z
     .enum(["auto", "aggressive", "minimal"])
     .default("auto")
@@ -189,7 +189,7 @@ export const screenshotSchema = {
 export const screenshotOcrSchema = {
   windowTitle: z.string().describe("Title (partial match) of the window to OCR. Use '@active' for the current foreground window."),
   hwnd: z.string().optional().describe("Direct window handle ID (takes precedence over windowTitle). String to avoid 64-bit precision issues."),
-  language: z.string().optional().describe("BCP-47 language tag (e.g. 'ja', 'en-US'). Auto-detects from system locale when omitted."),
+  language: z.string().optional().describe("BCP-47 language tag (e.g. 'ja', 'en-US'). When omitted: the server's OCR language (DESKTOP_TOUCH_OCR_LANG, else the system locale)."),
   region: z
     .object({
       x: z.coerce.number(),
