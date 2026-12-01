@@ -469,7 +469,10 @@ const AT_POINT_ANNOTATED =
 /** Public #1068 / #1070: click by the text on a window (src/tools/_click-text.ts). */
 export const CLICK_TEXT_TEXT =
   "Click the label with this text, read now on the window (windowTitle or hwnd is required) by OCR: for windows UI " +
-  "Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole " +
+  "Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. Text " +
+  "cannot tell apart controls that differ by look: when the one you want is named by its font, colour, icon or place " +
+  "rather than its text, look first with screenshot(detail:'som') and click by its number — the OCR may read only one " +
+  "of several look-alike labels, and text would click that one. The whole " +
   "label must match, ignoring width, case and spaces, with every kind of dash taken as '-': 'Start' does not match 'Press Start to begin'. Nothing " +
   "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: each " +
   "label's element number, text, clickAt, region and OCR confidence; context.near: labels equal but for the OCR's " +
