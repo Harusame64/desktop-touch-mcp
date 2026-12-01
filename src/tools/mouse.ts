@@ -471,8 +471,9 @@ export const CLICK_TEXT_TEXT =
   "Click the label with this text, read now on the window (windowTitle or hwnd is required) by OCR: for windows UI " +
   "Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole " +
   "label must match, ignoring width, case and spaces, with every kind of dash taken as '-': 'Start' does not match 'Press Start to begin'. When " +
-  "no label reads it (or fewer than nth do), the window is read once more with a stronger preprocess for small captions, and the labels only " +
-  "that read finds are added (reread:'aggressive' in context, or in clickedText when the clicked label is one). Nothing " +
+  "no label reads it, the window is read once more with a stronger preprocess for small captions (a few hundred ms more " +
+  "on a dialog, more on a large window at high DPI): a label found there is clicked with a warning, and a refusal also " +
+  "lists the labels only that read found (reread:'aggressive'). Nothing " +
   "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: each " +
   "label's element number, text, clickAt, region and OCR confidence; context.near: labels equal but for the OCR's " +
   "o/0, l/1/i, or for a Japanese access key such as 'ヘルプ(H)'). When several match, nothing is clicked and " +
@@ -728,7 +729,11 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
   const next = captureId !== undefined
     ? ` To click one of them by its number, call mouse_click({captureId: "${captureId}", element: N}).`
     : "";
-  const withCapture = { ...(captureId !== undefined && { captureId }), ...(read.reread && { reread: "aggressive" as const }) };
+  const withCapture = {
+    ...(captureId !== undefined && { captureId }),
+    ...(read.reread && { reread: "aggressive" as const }),
+    ...(read.rereadFailed !== undefined && { rereadFailed: read.rereadFailed }),
+  };
   // Every label read, also when several matched: which "OK" is the one under "Printer" is told by the labels around
   // it. With matches alone, the caller asked for a text that is not there to get them (win2 on #1100: 6 of 6 runs).
   const all = (near: TextCandidate[]) => {
@@ -758,8 +763,10 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
     const only = read.rereadOnly;
     const readList = only && found.read.length > TEXT_LIST_CAP
       ? (() => {
-        const added = found.read.filter((c) => c.element !== undefined && only.has(c.element)).slice(0, TEXT_LIST_CAP);
-        const rest = found.read.filter((c) => !added.includes(c)).slice(0, Math.max(0, TEXT_LIST_CAP - added.length));
+        // At most a fifth of the list: the second read's extra labels are often texture (/code-review on #1104).
+        const isAdded = (c: TextCandidate) => c.element !== undefined && only.has(c.element);
+        const added = found.read.filter(isAdded).slice(0, Math.floor(TEXT_LIST_CAP / 5));
+        const rest = found.read.filter((c) => !isAdded(c)).slice(0, TEXT_LIST_CAP - added.length);
         const keep = new Set([...rest, ...added]);
         return { list: found.read.filter((c) => keep.has(c)).map(brief), cut: `${found.read.length - keep.size} more not listed` };
       })()

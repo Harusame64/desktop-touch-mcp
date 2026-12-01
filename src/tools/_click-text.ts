@@ -23,8 +23,10 @@ export interface TextRead {
   som: SomPipelineResult;
   /** The window was read again with the aggressive preprocess, and that read added labels (the first found none to click). */
   reread?: true;
-  /** The numbers of the labels only the second read has. */
+  /** The numbers of the labels only the second read has (all of them when the second read is the one used). */
   rereadOnly?: ReadonlySet<number>;
+  /** The second read was tried and threw: its message. */
+  rereadFailed?: string;
 }
 
 function numbered(som: SomPipelineResult): SomElement[] {
@@ -41,48 +43,58 @@ const inside = (p: { x: number; y: number }, r: SomElement["region"]) =>
   p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
 
 /**
- * Read `hwnd`'s window now and find `text` on it. When the first read finds no label to click (none reads it, or
- * fewer than nth), read once more with the aggressive preprocess (adaptive binarisation): small captions — a WinForms
- * dialog's 9 px OK / Cancel — are read only so (internal #451, win2: ja auto and en-US on every road missed them; ja
- * aggressive read "OK" and "Oancel"). The second read is inside this call, not a round trip for the caller.
+ * Read `hwnd`'s window now and find `text` on it. When the first read finds no label reading it, read once more with
+ * the aggressive preprocess (adaptive binarisation): small captions — a WinForms dialog's 9 px OK / Cancel — are read
+ * only so (internal #451, win2: ja auto and en-US on every road missed them; ja aggressive read "OK" and "Oancel").
+ * The second read is inside this call, not a round trip for the caller.
  *
- * The first read stays the base (/code-review on #1104: adaptive binarisation also splits clean captions and turns
- * texture into labels). The second adds only the labels whose centre lies in no label of the first, numbered after
- * the first's; the text is matched again on the union, in reading order, so the
- * first read's near candidates are kept. A second-read label whose centre is inside a first-read one is dropped even
- * when it reads better: "OK" under a first-read "0K" (that one is then in near, clickable by its number), or under a
- * first-read label that joined a whole row (then not clickable by text; known, not handled). Skipped without
- * the native preprocess (no binarisation: the same read twice) or a window not placed; a second read that fails, or
- * of a window that moved or changed size since the first, leaves the first.
+ * The two reads are not matched together (/code-review on #1104, five rounds on a union: nth counted across reads,
+ * one caption read twice, list slots fought over). The second read is matched on its own: found there, it is the
+ * read clicked (with a warning, mouse.ts) or listed (several). Found in neither, the refusal lists the first read and
+ * the second read's labels whose centre is in none of the first's, numbered after them, and keeps both reads' near
+ * candidates. nth past the first read's matches is not read again.
+ *
+ * Skipped without the native preprocess (no binarisation: the same read twice) or a window not placed. A second read
+ * that fails, or of a window that moved or changed size since the first, leaves the first (the failure is said).
  */
 export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: string, nth?: number): Promise<TextRead> {
   const lang = detectOcrLanguage();
   const first = readOf(await runSomPipeline(windowTitle, hwnd, lang), text, nth);
-  if (first.found.kind === "one" || first.found.kind === "several") return first;
+  if (first.found.kind !== "none") return first;
   if (!nativeEngine?.preprocessImage || !first.som.origin) return first;
-  let second: SomPipelineResult;
+  let som2: SomPipelineResult;
   try {
-    second = await runSomPipeline(windowTitle, hwnd, lang, 2, "aggressive");
-  } catch {
-    return first;
+    som2 = await runSomPipeline(windowTitle, hwnd, lang, 2, "aggressive");
+  } catch (e) {
+    return { ...first, rereadFailed: e instanceof Error ? e.message : String(e) };
   }
-  // The two reads must be of the window in one place: moved between them, the first read's labels and the saved
-  // capture are not where the second read's are, and a point moved into one frame is wrong in the other (/code-review
-  // on #1104). Then the second read is not used.
-  const o1 = first.som.origin, o2 = second.origin, r1 = first.som.windowRect, r2 = second.windowRect;
-  if (!o1 || !o2 || o1.x !== o2.x || o1.y !== o2.y) return first;
+  const o1 = first.som.origin, o2 = som2.origin, r1 = first.som.windowRect, r2 = som2.windowRect;
+  if (!o2 || o1.x !== o2.x || o1.y !== o2.y) return first;
   if (r1 && r2 && (r1.width !== r2.width || r1.height !== r2.height)) return first;
+  const second = readOf(som2, text, nth);
+  if (second.found.kind !== "none") {
+    return { ...second, reread: true, rereadOnly: new Set(second.labels.map((l) => l.id)) };
+  }
   let next = first.labels.reduce((m, l) => Math.max(m, l.id), 0);
-  const added = numbered(second)
+  const ids = new Map<SomElement, number>();
+  const added = second.labels
     .filter((l) => !first.labels.some((f) => inside(l.clickAt, f.region)))
-    .map((l) => ({ ...l, id: ++next }));
+    .map((l) => { const n = { ...l, id: ++next }; ids.set(l, n.id); return n; });
   if (added.length === 0) return first;
-  // In reading order, as matchText's nth counts and the refusal lists (/code-review on #1104).
   const labels = inReadingOrder([...first.labels, ...added]);
-  // A match only the second read has is clicked, with a warning (mouse.ts). Not gated on the OCR confidence: it is
-  // scored from the text's shape, so it cannot tell texture from a caption, and it would refuse every real
-  // one-character caption the second read finds (/code-review on #1104; the user's direction: don't stop the click).
-  return { found: matchText(labels, text, nth), labels, som: first.som, reread: true, rereadOnly: new Set(added.map((l) => l.id)) };
+  const asCandidate = (l: SomElement) => ({
+    text: l.text, clickAt: { ...l.clickAt }, region: { ...l.region }, element: l.id,
+    ...(Number.isFinite(l.confidence) && { confidence: l.confidence }),
+  });
+  const secondNear = second.found.near.flatMap((c) => {
+    const l = second.labels.find((x) => x.id === c.element);
+    const id = l ? ids.get(l) : undefined;
+    return id !== undefined ? [{ ...c, element: id }] : [];
+  });
+  return {
+    found: { kind: "none", read: labels.map(asCandidate), near: [...first.found.near, ...secondNear] },
+    labels, som: first.som, reread: true, rereadOnly: new Set(added.map((l) => l.id)),
+  };
 }
 
 /**
