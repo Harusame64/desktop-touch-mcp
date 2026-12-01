@@ -947,7 +947,7 @@ export const mouseClickHandler = async ({
       // Case and width are folded (the OCR varies on them), so "START" can click a label read "Start": said, so a caller
       // who meant another label that reads differently (a pixel-font START read "STRRT") can tell (win2 on #1087).
       if (found.target.text.normalize("NFKC").replace(/\s+/gu, "") !== text.normalize("NFKC").replace(/\s+/gu, "")) {
-        textWarnings.push(`text ${JSON.stringify(text)} matched the label read ${JSON.stringify(found.target.text)} (case, width or dashes differ): check that it is the one you meant.`);
+        textWarnings.push(`text ${JSON.stringify(text)} matched the label read ${JSON.stringify(found.target.text)} (case or dashes differ): check that it is the one you meant.`);
       }
       if (elementName !== undefined || elementId !== undefined) {
         textWarnings.push("elementName / elementId were not used: with text the point is the label read now, without a UI Automation re-query.");

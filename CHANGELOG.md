@@ -22,20 +22,20 @@ its `captureId`, following the window if it moved. OCR reads small text better a
   brought forward (restored if minimized; one that stays minimized is `WindowMinimized`) and read, and the label
   whose whole text is `text` is clicked at its centre. Case, full/half width, spaces and dashes are ignored; a label
   that only contains the text (`Press Start to begin` for `Start`) does not match. The reply's `clickedText`
-  (`{text, read, nth, of}`) says which label was pressed, with a warning when it was read with other case or width.
+  (`{text, read, nth, of}`) says which label was pressed, with a warning when it was read with other case or dashes.
   Nothing is clicked when no label or several labels match:
   - `TextNotFound`: `context.read` lists every label read, and `context.near` the ones that could be meant. Those are
     never clicked. They are labels equal but for the OCR's look-alikes (o/0, l/1/i, a dash read as ー or ・), labels
     with a Japanese access key (`ヘルプ(H)`, `開く(O)...`, also with the key letter or ellipsis misread), and labels
     with one or two extra characters at one end (an icon read into the label). They stay unclicked because `Start`
-    and `Restart` differ the same way. Before refusing, the window is read a second time with stronger image processing; a label only that
-    read finds is listed first in `context.near` (`context.rereadMatched: true`), not clicked.
-    `context.rereadFailed` says why a second read could not be used.
+    and `Restart` differ the same way. Before refusing, the window is read a second time with stronger image
+    processing; a label only that read finds is listed first in `context.near` (`context.rereadMatched: true`), not
+    clicked. When the second read ran but could not be used, `context.rereadFailed` says why.
   - `TextNotUnique`: `context.matches` lists the matches and `context.read` every label, to tell them apart by what
     is around them; `nth` (1-based, top to bottom, then left to right) picks one.
 
-  Each listed label carries `element`, `text`, `clickAt`, `region` and `confidence`, and `context.captureId` names the
-  saved read, so the next call can be `mouse_click({captureId, element})`, chosen by its place or despite a garbled
+  Each listed label carries `text`, `clickAt` and `region`, and its `confidence` when there is one. When the read could
+  be saved, `context.captureId` names it and each label also has an `element` number, so the next call can be `mouse_click({captureId, element})`, chosen by its place or despite a garbled
   text. Lists are cut at 50. `text` with `x`/`y`, `captureId`, `origin`, `scale`, `element` or `fixId`, and `nth`
   without `text`, are refused as `InvalidArgs`.
 - **`mouse_click` and `mouse_drag` take a screenshot's `captureId` (or its `screenshot://by-ref/` uri).** `x`/`y`
@@ -66,11 +66,14 @@ its `captureId`, following the window if it moved. OCR reads small text better a
 - **`DESKTOP_TOUCH_OCR_LANG` sets the OCR language** (a language tag such as `en-US`, in the server's `env`) for
   every read that takes no `ocrLanguage`: `mouse_click({text})`, `desktop_discover`'s OCR lane, `desktop_act`'s reads
   after an action, `screenshot`, and the terminal and scroll reads. When it is unset, all of them use the system
-  locale's language; `desktop_act`'s reads used Japanese whatever the locale before. When the value is not a language tag, or Windows has no OCR pack for it, the locale's language is used,
-  and OCR replies say why (`ocr_language_config_ignored`, `ocr_language_fallback`).
+  locale's language; `desktop_act`'s reads used Japanese whatever the locale before. When the value is not a language
+  tag, the locale's language is used. When Windows has no OCR pack for it, the first read uses a language Windows
+  picks, and later reads use the locale's. `mouse_click({text})`, `screenshot`, `desktop_discover`, `scroll(action:'read')`
+  and `terminal(action:'read')` say why (`ocr_language_config_ignored`, `ocr_language_fallback`); `desktop_act`'s reads do not.
 - **`screenshot`'s image replies carry their geometry as a JSON block.** Window, display, full-screen and
   `mode:'background'` images come with one more text block, `{"capture": {...}}`: `width`, `height`, `mimeType`,
-  `captureId`, `uri`, `dotByDot`, `origin`, `scale`, `window` and `captureSource`, the same values the reply's text gives.
+  `captureId`, `uri`, `dotByDot`, `origin` and `scale`, plus `window`, `frameRect` and `captureSource` for a window
+  and `displayId` for a display: the same values the reply's text gives.
 - **`desktop_state` with `includeDocument` adds `pageScroll` `{box, y, maxY}`** when `body` or an app shell scrolls
   the page instead of the document. The `document` field's scroll position is unchanged, and still reads `y: 0, maxY: 0`
   on such a page.
@@ -100,8 +103,9 @@ its `captureId`, following the window if it moved. OCR reads small text better a
   `0` is the old timing. The background road is unchanged and warns when it cannot apply `holdMs`.
 - **Foreground `keyboard` press and type say what is known about delivery.** `hints.verifyDelivery` is always set:
   `{status, reason}`. When the target kept the foreground, status is `focus_only`, with reason
-  `key_effect_not_observable` (press) or `typed_text_not_read_back` (type). Otherwise status is `unverifiable`, with
-  reason `focus_moved_after_send`, `focus_not_tracked`, `focus_not_checked` or `focus_takes_no_text`. Confirm a key in a game by its visible effect.
+  `key_effect_not_observable` (press) or `typed_text_not_read_back` (type). Otherwise, and for `type` into a focused
+  control that takes no text, status is `unverifiable`, with reason `focus_moved_after_send`, `focus_not_tracked`,
+  `focus_not_checked` or `focus_takes_no_text`. Confirm a key in a game by its visible effect.
 - **`desktop_discover` falls back to OCR when UI Automation shows a window only as its title bar, or its title bar
   and one blank surface** (a game, a canvas, a single image). Such windows were counted as readable, so discover listed only
   the caption and every `query` was `query_no_match`. `screenshot`'s `hints.uiaSparse` (and `ocrFallback:'auto'`)
@@ -115,7 +119,7 @@ its `captureId`, following the window if it moved. OCR reads small text better a
   OCR fallback, `scroll(action:'read')` and `terminal` read by OCR take the window at its own size, enlarged for the
   display's dpi, instead of shrunk to 1280 px. Small text on a maximized window is read far better, at about 50 to
   110 ms more per read (more on a 4K screen). Word positions now undo the OCR engine's own tilt
-  correction, which had moved them about 7 to 20 px off the text even when it was straight.
+  correction, which had moved them about 7 to 30 px off the text even when it was straight.
 - **OCR no longer joins words across rows.** Words are joined into labels within the lines the OCR engine
   reports. Two rows of a paragraph had been read as one-character pairs from each row; they now read as their
   sentences, and an icon stays apart from its label. Japanese menu items on one row (`ファイル(F)` · `編集(E)`) stay
