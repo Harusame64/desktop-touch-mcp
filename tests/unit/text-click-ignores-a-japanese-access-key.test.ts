@@ -69,6 +69,12 @@ describe("desktop_discover lists and ranks a label with its key (/code-review on
     expect(ocrMatchRank(ocr("Option (1)"), "Option")).toBe(2);
   });
 
+  it("ranks a UIA menu item with its key the same way, before OCR look-alikes", () => {
+    const uia = (label: string) => ({ label, sources: ["uia"] }) as unknown as UiEntity;
+    expect(ocrMatchRank(uia("ヘルプ(H)"), "ヘルプ")).toBe(0.5);
+    expect(ocrMatchRank(uia("Save (A)"), "Save")).toBe(2);
+  });
+
   it("finds '開く(O)...' by '開く...', where a substring test does not", () => {
     expect(ocrLabelMatchesQuery(ocr("開く(O)..."), "開く...")).toBe(true);
   });

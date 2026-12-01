@@ -687,7 +687,7 @@ const SUGGESTS: Record<string, string[]> = {
   ],
   // Public #1068 / #1070: mouse_click({text}) clicks only a whole label read now; these click nothing.
   TextNotFound: [
-    "context.read lists every label read now (context.near: those equal to the text but for the OCR's o/0, l/1/i or a dash read as ー/・); if one is the one you meant (OCR misreads stylised text), call again with its text.",
+    "context.read lists every label read now (context.near: those equal to the text but for the OCR's o/0, l/1/i or a dash read as ー/・, or but for a Japanese access key such as ヘルプ(H) — which can be a different control from a ヘルプ the read missed); if one is the one you meant, call again with its text.",
     "Text that is part of a longer label is not matched; a label UI Automation can see is clicked by click_element.",
   ],
   TextNotUnique: [

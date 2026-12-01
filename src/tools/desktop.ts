@@ -65,14 +65,17 @@ export function ocrLabelMatchesQuery(e: UiEntity, query: string): boolean {
 }
 
 /**
- * 0: a label that is the query as a whole (an OCR label folded, any other by case); 0.5: an OCR label that is it once
- * a Japanese access key is set aside ("ヘルプ(H)"), after the labels as written — mouse_click({text}) clicks only those
+ * 0: a label that is the query as a whole (an OCR label folded, any other by case); 0.5: a label (any source: a UIA
+ * menu item carries "(H)" too) that is it once a Japanese access key is set aside ("ヘルプ(H)"), after the labels as written — mouse_click({text}) clicks only those
  * and lists this one as near (#1095); 1: an OCR label equal but for the OCR's misreads ("Mall" for "Mail"), after every exact
  * match from any source (/code-review on #1088); 2: the rest.
  */
 export function ocrMatchRank(e: UiEntity, query: string): number {
   if (!e.label) return 2;
-  if (!isOcrEntity(e)) return e.label.toLowerCase() === query.toLowerCase() ? 0 : 2;
+  if (!isOcrEntity(e)) {
+    if (e.label.toLowerCase() === query.toLowerCase()) return 0;
+    return wholeLabelMatch(e.label, query) === "key" ? 0.5 : 2;
+  }
   // The same whole-label rule as mouse_click({text}), a Japanese access key set aside ("ヘルプ(H)": internal #452).
   const whole = wholeLabelMatch(e.label, query);
   if (whole === "exact") return 0;
@@ -775,7 +778,8 @@ export class DesktopFacade {
       const read = resolved.length;
       // internal #217 part 2 — a Word page body also by the lines visible on it; its label is its name.
       resolved = resolved.filter((e) => entityMatchesQuery(e, q) || ocrLabelMatchesQuery(e, query));
-      // A label read by OCR that is the query as a whole comes first, then one equal but for the OCR's misreads, then
+      // A label read by OCR that is the query as a whole comes first, then one that is it but for a Japanese access key
+      // (any source, #1095), then one equal but for the OCR's misreads, then
       // the rest in their order: the cap keeps the whole matches, and the first one is not a sentence that contains
       // the word ("Press Start to begin", public #1087).
       resolved = resolved
