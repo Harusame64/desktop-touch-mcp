@@ -471,7 +471,8 @@ export const CLICK_TEXT_TEXT =
   "Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole " +
   "label must match, ignoring width, case and spaces, with every kind of dash taken as '-': 'Start' does not match 'Press Start to begin'. Nothing " +
   "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: text " +
-  "and clickAt; context.near: labels equal but for the OCR's o/0, l/1/i); call again with one of those texts. When several match, nothing is clicked " +
+  "and clickAt; context.near: labels equal but for the OCR's o/0, l/1/i, or for a Japanese access key such as " +
+  "'ヘルプ(H)'); call again with one of those texts. When several match, nothing is clicked " +
   "and context.matches lists them; pass nth. Not with x/y, captureId, origin or fixId.";
 
 const captureIdParam = z.string().min(1).optional().describe(CAPTURE_ID_TEXT + CLICK_AT_POINT_TEXT + " Not with origin or scale.");

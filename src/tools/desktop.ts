@@ -1,4 +1,4 @@
-import { foldLabel, foldConfusable } from "./_text-match.js";
+import { foldConfusable, wholeLabelMatch, nearLabelMatch } from "./_text-match.js";
 import { randomUUID } from "node:crypto";
 import type { Rect, UiEntityCandidate } from "../engine/vision-gpu/types.js";
 import type {
@@ -52,23 +52,35 @@ function isOcrEntity(e: UiEntity): boolean {
  * A label read by OCR, matched more loosely than mouse_click({text}) clicks (public #1087): a substring after folding
  * width, case, spaces, dashes, and the OCR's o/0, l/1/i and ー/・, so "S t a r t" and "Ｓｔａｒｔ" are found by "Start"
  * and "St0p" by "Stop". Listing only: the caller picks from the list and acts by lease, so a looser match here clicks
- * nothing on its own. mouse_click({text}) still needs the whole label and never matches through look-alike letters.
+ * nothing on its own. mouse_click({text}) still needs the whole label as written and never matches through look-alike
+ * letters or a Japanese access key (it lists those as near).
  */
 export function ocrLabelMatchesQuery(e: UiEntity, query: string): boolean {
   if (!isOcrEntity(e) || !e.label) return false;
   const q = foldConfusable(query);
-  return q !== "" && foldConfusable(e.label).includes(q);
+  if (q === "") return false;
+  // A label mouse_click({text}) lists as near, a Japanese access key set aside ("開く(O)..." for "開く...": the key
+  // sits inside it, so a substring test misses it), is listed too (/code-review on #1095).
+  return foldConfusable(e.label).includes(q) || wholeLabelMatch(e.label, query) !== null || nearLabelMatch(e.label, query);
 }
 
 /**
- * 0: a label that is the query as a whole (an OCR label folded, any other by case); 1: an OCR label equal but for the
- * OCR's misreads ("Mall" for "Mail"), after every exact match from any source (/code-review on #1088); 2: the rest.
+ * 0: a label that is the query as a whole (an OCR label folded, any other by case); 0.5: a label (any source: a UIA
+ * menu item carries "(H)" too) that is it once a Japanese access key is set aside ("ヘルプ(H)"), after the labels as written — mouse_click({text}) clicks only those
+ * and lists this one as near (#1095); 1: an OCR label equal but for the OCR's misreads ("Mall" for "Mail"), after every exact
+ * match from any source (/code-review on #1088); 2: the rest.
  */
 export function ocrMatchRank(e: UiEntity, query: string): number {
   if (!e.label) return 2;
-  if (!isOcrEntity(e)) return e.label.toLowerCase() === query.toLowerCase() ? 0 : 2;
-  if (foldLabel(e.label) === foldLabel(query)) return 0;
-  if (foldConfusable(e.label) === foldConfusable(query)) return 1;
+  if (!isOcrEntity(e)) {
+    if (e.label.toLowerCase() === query.toLowerCase()) return 0;
+    return wholeLabelMatch(e.label, query) === "key" ? 0.5 : 2;
+  }
+  // The same whole-label rule as mouse_click({text}), a Japanese access key set aside ("ヘルプ(H)": internal #452).
+  const whole = wholeLabelMatch(e.label, query);
+  if (whole === "exact") return 0;
+  if (whole === "key") return 0.5;
+  if (nearLabelMatch(e.label, query)) return 1;
   return 2;
 }
 
@@ -766,7 +778,8 @@ export class DesktopFacade {
       const read = resolved.length;
       // internal #217 part 2 — a Word page body also by the lines visible on it; its label is its name.
       resolved = resolved.filter((e) => entityMatchesQuery(e, q) || ocrLabelMatchesQuery(e, query));
-      // A label read by OCR that is the query as a whole comes first, then one equal but for the OCR's misreads, then
+      // A label read by OCR that is the query as a whole comes first, then one that is it but for a Japanese access key
+      // (any source, #1095), then one equal but for the OCR's misreads, then
       // the rest in their order: the cap keeps the whole matches, and the first one is not a sentence that contains
       // the word ("Press Start to begin", public #1087).
       resolved = resolved
