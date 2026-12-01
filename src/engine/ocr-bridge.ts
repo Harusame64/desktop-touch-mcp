@@ -31,6 +31,12 @@ export interface OcrWord {
    */
   rowAngle?: number;
   /**
+   * The engine's line (OcrLine) this word came from, counted from 0 within one read. The engine puts each row of
+   * text in its own line, even where another column's words sit at in-between heights; mergeNearbyWords merges
+   * within it. Absent when an older win-ocr.exe did not send its lines' word counts, or they did not add up.
+   */
+  line?: number;
+  /**
    * Set by snapToDictionary when this word's text was corrected to a UIA dictionary label.
    * Holds the original (pre-correction) OCR text for debugging and dedupe.
    * Absent when the word was not corrected.
@@ -129,12 +135,10 @@ async function runOcrExe(pngBytes: Buffer, language: string, timeoutMs: number):
  * "words". Merging produces "ファイル" instead of "フ","ァ","イ","ル".
  *
  * Algorithm:
- *  1. Cluster words into visual lines by vertical midpoint proximity (chained word to word, so one "line" can hold
- *     two rows bridged by another column's words).
- *  2. Within each line, left to right, join each word to an open word on its row (its height range meets a band of
- *     the line's median glyph height around that word's first or last full-height glyph; the nearest of those) when
- *     the horizontal gap ≤ max(gapThreshold, avgH×0.5); otherwise it opens a word.
- *  3. Return each line's words by row, then left to right.
+ *  1. Group words into lines: the engine's lines (`OcrWord.line`) when every word has one, else by vertical
+ *     midpoint proximity.
+ *  2. Within each line, sort left-to-right.
+ *  3. Merge consecutive words whose horizontal gap ≤ max(gapThreshold, avgH×0.5).
  *
  * gapThreshold (default 12px) is a minimum baseline but the threshold scales
  * with glyph height to stay correct across DPI settings.
@@ -157,6 +161,10 @@ function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
   );
 
   // ── Step 1: cluster into lines ──────────────────────────────────────────
+  // The engine's own lines when every word has one. Clustering by height below compares each word with the previous
+  // one, so another column's words (or a small kana) at in-between heights chain two rows into one line, and the merge
+  // then joined a character of each row (internal #454: Settings' two-row paragraph read as "テ能", "た新").
+  if (words.every((w) => w.line !== undefined)) return mergeLines(engineLines(words), gapThreshold);
   const lines: OcrWord[][] = [];
   let currentLine: OcrWord[] = [sorted[0]];
 
@@ -175,58 +183,46 @@ function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
     }
   }
   lines.push(currentLine);
+  return mergeLines(lines, gapThreshold);
+}
 
-  // ── Step 2+3: within each line, left to right, join each word to the open word on its row ──────
-  // Step 1 chains a "line" through any word at an in-between height (another column's, a small kana), so one line
-  // can hold two rows whose words interleave in x. Merging the line's words in x order by gap alone joined a
-  // character of each row (internal #454: Settings' two-row paragraph read as "テ能", "た新"). A word now joins an
-  // open word only when it sits on that word's row: its height range meets a band one median glyph height tall,
-  // centred on the open word's first glyph or on its last full-height glyph. The median, not each glyph's own
-  // height, so a thin glyph (一, ー) or a low one (、。) stays on its row and a tall one (（, 【) does not reach the
-  // next row; a glyph, not the merged box, so the row does not grow with what it takes (/code-review on #1092). Of
-  // the open words it may join, the nearest in height.
+/** The words grouped by `OcrWord.line`, in line order. */
+function engineLines(words: OcrWord[]): OcrWord[][] {
+  const byLine = new Map<number, OcrWord[]>();
+  for (const w of words) {
+    const line = byLine.get(w.line!);
+    if (line) line.push(w);
+    else byLine.set(w.line!, [w]);
+  }
+  return [...byLine.entries()].sort((a, b) => a[0] - b[0]).map(([, ws]) => ws);
+}
+
+function mergeLines(lines: OcrWord[][], gapThreshold: number): OcrWord[] {
+  // ── Step 2+3: within each line, sort left-to-right, then merge ─────────
   const result: OcrWord[] = [];
-  const midY = (w: OcrWord): number => w.bbox.y + w.bbox.height / 2;
 
   for (const line of lines) {
-    const heights = line.map((w) => w.bbox.height).sort((a, b) => a - b);
-    const medianH = heights[Math.floor(heights.length / 2)];
-    const meetsBand = (w: OcrWord, centre: number): boolean =>
-      w.bbox.y < centre + medianH / 2 && w.bbox.y + w.bbox.height > centre - medianH / 2;
-    const open: Array<{ word: OcrWord; lastMid: number; rowMid: number }> = [];
-    for (const next of [...line].sort((a, b) => a.bbox.x - b.bbox.x)) {
-      const nextMid = midY(next);
-      let best = -1;
-      let bestDy = Infinity;
-      for (let k = 0; k < open.length; k++) {
-        const cur = open[k].word;
-        if (!meetsBand(next, open[k].lastMid) && !meetsBand(next, open[k].rowMid)) continue;
-        const dy = Math.abs(nextMid - open[k].lastMid);
-        const gap = next.bbox.x - (cur.bbox.x + cur.bbox.width);
-        const avgH = (cur.bbox.height + next.bbox.height) / 2;
-        // DPI-safe threshold: whichever is larger — fixed floor or half glyph height
-        const maxGap = Math.max(gapThreshold, avgH * 0.5);
-        if (gap < -2 || gap > maxGap) continue;
-        if (dy < bestDy) { best = k; bestDy = dy; }
-      }
-      if (best < 0) {
-        open.push({ word: { ...next, bbox: { ...next.bbox } }, lastMid: nextMid, rowMid: nextMid });
-        continue;
-      }
-      const cur = open[best].word;
+    const lineWords = [...line].sort((a, b) => a.bbox.x - b.bbox.x);
+    let cur: OcrWord = { ...lineWords[0], bbox: { ...lineWords[0].bbox } };
+
+    for (let i = 1; i < lineWords.length; i++) {
+      const next    = lineWords[i];
       const curRight = cur.bbox.x + cur.bbox.width;
-      const gap = next.bbox.x - curRight;
-      const avgH = (cur.bbox.height + next.bbox.height) / 2;
-      // Insert a space when the gap suggests a word boundary in Latin text
-      const lastChar = cur.text[cur.text.length - 1] ?? "";
-      const separator = gap > avgH * 0.25 && /[a-zA-Z0-9]/.test(lastChar) ? " " : "";
+      const gap      = next.bbox.x - curRight;
+      const avgH     = (cur.bbox.height + next.bbox.height) / 2;
+      // DPI-safe threshold: whichever is larger — fixed floor or half glyph height
+      const maxGap = Math.max(gapThreshold, avgH * 0.5);
 
-      const newRight  = Math.max(curRight, next.bbox.x + next.bbox.width);
-      const newTop    = Math.min(cur.bbox.y, next.bbox.y);
-      const newBottom = Math.max(cur.bbox.y + cur.bbox.height, next.bbox.y + next.bbox.height);
+      if (gap >= -2 && gap <= maxGap) {
+        // Insert a space when the gap suggests a word boundary in Latin text
+        const lastChar = cur.text[cur.text.length - 1] ?? "";
+        const separator = gap > avgH * 0.25 && /[a-zA-Z0-9]/.test(lastChar) ? " " : "";
 
-      open[best] = {
-        word: {
+        const newRight  = Math.max(curRight, next.bbox.x + next.bbox.width);
+        const newTop    = Math.min(cur.bbox.y, next.bbox.y);
+        const newBottom = Math.max(cur.bbox.y + cur.bbox.height, next.bbox.y + next.bbox.height);
+
+        cur = {
           text: cur.text + separator + next.text,
           bbox: {
             x: cur.bbox.x,
@@ -236,21 +232,14 @@ function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
           },
           // Merged as they lie (no one shared angle): a pair that agrees keeps its angle for the next pass.
           ...(cur.rowAngle !== undefined && cur.rowAngle === next.rowAngle ? { rowAngle: cur.rowAngle } : {}),
-        },
-        // A small glyph (、, ゃ, a superscript) does not move the row.
-        lastMid: next.bbox.height >= medianH * 0.6 ? nextMid : open[best].lastMid,
-        rowMid: open[best].rowMid,
-      };
+          ...(cur.line !== undefined && cur.line === next.line ? { line: cur.line } : {}),
+        };
+      } else {
+        result.push(cur);
+        cur = { ...next, bbox: { ...next.bbox } };
+      }
     }
-    // By row (words whose first glyphs sit within 0.6 of the median height of each other), then left to right.
-    const rows: Array<{ mid: number; words: OcrWord[] }> = [];
-    for (const o of open) {
-      const row = rows.find((r) => Math.abs(r.mid - o.rowMid) < medianH * 0.6);
-      if (row) row.words.push(o.word);
-      else rows.push({ mid: o.rowMid, words: [o.word] });
-    }
-    rows.sort((a, b) => a.mid - b.mid);
-    for (const row of rows) result.push(...row.words);
+    result.push(cur);
   }
 
   return result;
@@ -295,7 +284,7 @@ export async function runOcr(pngBase64: string, language = detectOcrLanguage()):
   // Keyed case-blind; an exe that does not say clears the entry rather than leave another read's answer (agy on #961).
   if (typeof parsed.language === "string" && parsed.language !== "") ocrEngineLanguage.set(language.toLowerCase(), parsed.language);
   else ocrEngineLanguage.delete(language.toLowerCase());
-  const words: OcrRead = parsed.words ?? [];
+  const words: OcrRead = withEngineLines(parsed.words ?? []);
   // An older win-ocr.exe sends no angle, and a straight read needs no turn: the rects are used as they are.
   const size = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
   if (typeof parsed.textAngle === "number" && Number.isFinite(parsed.textAngle) && parsed.textAngle !== 0
@@ -303,6 +292,27 @@ export async function runOcr(pngBase64: string, language = detectOcrLanguage()):
     words.deskew = { textAngle: parsed.textAngle, imageWidth: parsed.imageWidth, imageHeight: parsed.imageHeight };
   }
   return words;
+}
+
+/**
+ * win-ocr.exe sends each line's words in order, each with its line's word count (`lineWordCount`). Cut the list into
+ * lines by those counts and number them (`OcrWord.line`); the counts themselves are not kept. When any count is
+ * missing or the counts do not cut the list exactly (every word of a line carrying the same count), no word gets a
+ * line, and mergeNearbyWords groups by height as before.
+ */
+function withEngineLines(raw: Array<OcrWord & { lineWordCount?: unknown; lineCharCount?: unknown }>): OcrWord[] {
+  const words: OcrWord[] = raw.map(({ lineWordCount: _wc, lineCharCount: _cc, ...w }) => w);
+  const lines: number[] = [];
+  for (let i = 0, line = 0; i < raw.length; line++) {
+    const n = raw[i]!.lineWordCount;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || i + n > raw.length) return words;
+    for (let k = i; k < i + n; k++) {
+      if (raw[k]!.lineWordCount !== n) return words;
+      lines.push(line);
+    }
+    i += n;
+  }
+  return words.map((w, i) => ({ ...w, line: lines[i] }));
 }
 
 /** The engine's deskew: the angle it turned the image by before reading, and the image's size. */
@@ -469,6 +479,7 @@ export async function recognizeWindowByHwnd(
   // Convert image-local coords → window-local screen coords
   const scaledWords: OcrWord[] = rawWords.map((w) => ({
     text: w.text,
+    ...(w.line !== undefined ? { line: w.line } : {}),
     bbox: {
       x: Math.round(w.bbox.x * scaleX),
       y: Math.round(w.bbox.y * scaleY),
@@ -1101,6 +1112,7 @@ export async function runSomPipeline(
   // Use effectiveScale (not scale) — DPI/OOM guards may have clamped it to 1.
   const scaledWords: OcrWord[] = rawWords.map((w) => ({
     text: w.text,
+    ...(w.line !== undefined ? { line: w.line } : {}),
     bbox: {
       x:      Math.round(w.bbox.x      / effectiveScale),
       y:      Math.round(w.bbox.y      / effectiveScale),
@@ -1112,6 +1124,7 @@ export async function runSomPipeline(
   // Convert image-local → absolute screen coordinates
   const screenWords: OcrWord[] = scaledWords.map((w) => ({
     text: w.text,
+    ...(w.line !== undefined ? { line: w.line } : {}),
     bbox: {
       x:      origin.x + w.bbox.x,
       y:      origin.y + w.bbox.y,

@@ -1,55 +1,108 @@
 /**
  * Internal #454 (win2's real-app round): Settings › Windows Update read a two-row paragraph as "テ能", "た新", "新最"…
- * — one character from each row. The engine gave the two rows as separate lines; mergeLevelWords chained them into
- * one "line" through the navigation column's words at in-between heights, then merged by horizontal gap alone.
- * A word now joins the merged word only when their height ranges meet.
+ * — one character from each row. The engine gave the two rows as separate lines; mergeLevelWords re-clustered the
+ * words by height, comparing each with the previous one, so another column's words at in-between heights chained
+ * the rows into one line, and the merge joined them by horizontal gap alone.
+ * runOcr now numbers the engine's lines (from the per-line word counts win-ocr.exe sends), and the merge groups by them.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { EventEmitter } from "node:events";
 import { mergeNearbyWords, type OcrWord } from "../../src/engine/ocr-bridge.js";
 
-const w = (text: string, x: number, y: number, width: number, height: number): OcrWord =>
-  ({ text, bbox: { x, y, width, height } });
+const w = (text: string, x: number, y: number, width: number, height: number, line?: number): OcrWord =>
+  ({ text, bbox: { x, y, width, height }, ...(line !== undefined ? { line } : {}) });
 
 // win-ocr's words at window pixels from win2's saved frame (exe output ÷ 1.5): the fewest of the window's 400 that
 // still chain the rows. 可能 and っ are the upper row's, テ and 以 the lower's; ト and ッ (navigation column) and オ (a
-// third column) sit at the heights in between.
-const words = [
-  w("可", 415, 267, 12, 13), w("能", 429, 267, 13, 13), w("っ", 466, 272, 7, 9), w("ト", 84, 276, 7, 13),
-  w("ッ", 184, 279, 9, 10), w("オ", 771, 284, 10, 13), w("以", 438, 286, 11, 11), w("テ", 421, 287, 9, 10),
+// third column) sit at the heights in between. The engine's lines as it gave them.
+const chained = [
+  w("可", 415, 267, 12, 13, 0), w("能", 429, 267, 13, 13, 0), w("っ", 466, 272, 7, 9, 0), w("ト", 84, 276, 7, 13, 1),
+  w("ッ", 184, 279, 9, 10, 2), w("オ", 771, 284, 10, 13, 3), w("以", 438, 286, 11, 11, 4), w("テ", 421, 287, 9, 10, 4),
 ];
 
-describe("mergeNearbyWords keeps two rows apart when another column bridges them", () => {
-  it("does not join a character of one row to the other's", () => {
-    const texts = mergeNearbyWords(words).map((m) => m.text);
+describe("mergeNearbyWords merges within the engine's lines", () => {
+  it("does not join a character of one row to the other's when another column bridges them", () => {
+    const texts = mergeNearbyWords(chained).map((m) => m.text);
     expect(texts).toContain("可能");
     expect(texts).toContain("テ以");
     expect(texts.some((t) => /[可能っ]/.test(t) && /[テ以]/.test(t))).toBe(false);
   });
 
-  it("still joins a row's punctuation, which sits low, and the word after it", () => {
-    // 、 occupies only the bottom of the row; 一 only its middle: each meets the merged word's range, not each other's.
-    const row = [w("は", 100, 50, 14, 15), w("引", 114, 50, 14, 15), w("、", 128, 60, 6, 5), w("一", 136, 56, 14, 3), w("般", 150, 50, 14, 15)];
-    expect(mergeNearbyWords(row).map((m) => m.text)).toEqual(["は引、一般"]);
+  it("control — without the engine's lines (an older win-ocr.exe) it groups by height as before", () => {
+    const noLines = chained.map(({ line: _l, ...rest }) => rest);
+    expect(mergeNearbyWords(noLines).map((m) => m.text)).toContain("テ能");
   });
 
-  it("does not let a tall glyph carry its row into the next (/code-review on #1092)", () => {
-    // （ reaches from the upper row down into the lower's band; D and E are the lower row's and stay there.
-    const ws = [
-      w("B", 96, 17, 13, 14), w("C", 109, 17, 13, 14), w("D", 123, 17, 13, 14), w("E", 137, 17, 13, 14),
-      w("A", 100, 0, 13, 14), w("（", 114, 0, 6, 19),
-      w("x", 10, 5, 10, 14), w("y", 30, 10, 10, 14), // another column, chaining the rows into one line
+  it("joins a line's punctuation, thin and tall glyphs as before (/code-review on #1092)", () => {
+    const row = [
+      w("は", 100, 50, 14, 15, 0), w("引", 114, 50, 14, 15, 0), w("、", 128, 60, 6, 5, 0), w("一", 136, 56, 14, 3, 0),
+      w("（", 150, 47, 6, 21, 0), w("般", 156, 50, 14, 15, 0),
     ];
-    const texts = mergeNearbyWords(ws).map((m) => m.text);
-    expect(texts).toContain("A（");
-    expect(texts).toContain("BCDE");
+    expect(mergeNearbyWords(row).map((m) => m.text)).toEqual(["は引、一（般"]);
   });
 
-  it("keeps a word that starts with a thin glyph whole (/code-review on #1092)", () => {
-    const ws = [w("項", 40, 50, 14, 15), w("目", 56, 50, 14, 15), w("一", 100, 56, 14, 3), w("「", 116, 50, 6, 6), w("本", 124, 50, 14, 15), w("」", 140, 59, 6, 6)];
-    expect(mergeNearbyWords(ws).map((m) => m.text)).toEqual(["項目", "一「本」"]);
+  it("keeps the line on a merged word so a second pass (the SoM element pass) still groups by it", () => {
+    const first = mergeNearbyWords(chained);
+    expect(first.every((m) => m.line !== undefined)).toBe(true);
+    const elements = mergeNearbyWords(first, 35).map((m) => m.text);
+    expect(elements.some((t) => /[可能っ]/.test(t) && /[テ以]/.test(t))).toBe(false);
+  });
+});
+
+// ── runOcr numbers the engine's lines ─────────────────────────────────────────
+
+let exeWords: unknown[] = [];
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, existsSync: () => true };
+});
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return {
+    ...actual,
+    spawn: () => {
+      const child = new EventEmitter() as EventEmitter & {
+        stdout: EventEmitter; stderr: EventEmitter; stdin: EventEmitter & { write: () => boolean; end: () => void }; kill: () => void;
+      };
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.stdin = Object.assign(new EventEmitter(), {
+        write: () => true,
+        end: () => {
+          queueMicrotask(() => {
+            child.stdout.emit("data", Buffer.from(JSON.stringify({ language: "ja", words: exeWords }), "utf8"));
+            child.emit("close", 0);
+          });
+        },
+      });
+      child.kill = () => {};
+      return child;
+    },
+  };
+});
+
+const { runOcr } = await import("../../src/engine/ocr-bridge.js");
+const exe = (text: string, lineWordCount?: number) =>
+  ({ text, bbox: { x: 0, y: 0, width: 10, height: 10 }, ...(lineWordCount !== undefined ? { lineWordCount, lineCharCount: 9 } : {}) });
+
+describe("runOcr numbers the engine's lines from win-ocr.exe's word counts", () => {
+  it("cuts the words into lines by their counts and drops the counts", async () => {
+    exeWords = [exe("可", 2), exe("能", 2), exe("ト", 1), exe("テ", 3), exe("ィ", 3), exe("以", 3)];
+    const words = await runOcr("", "ja");
+    expect(words.map((x) => x.line)).toEqual([0, 0, 1, 2, 2, 2]);
+    expect(words[0]).not.toHaveProperty("lineWordCount");
+    expect(words[0]).not.toHaveProperty("lineCharCount");
   });
 
-  it("returns the upper row's word before the lower row's when the lower one starts further left", () => {
-    expect(mergeNearbyWords(words).map((m) => m.text).filter((t) => t === "可能" || t === "テ以")).toEqual(["可能", "テ以"]);
+  it("gives no word a line when a count is missing (an older win-ocr.exe)", async () => {
+    exeWords = [exe("可"), exe("能")];
+    expect((await runOcr("", "ja")).map((x) => x.line)).toEqual([undefined, undefined]);
+  });
+
+  it("gives no word a line when the counts do not cut the list exactly", async () => {
+    exeWords = [exe("可", 2), exe("能", 3), exe("ト", 3)];
+    expect((await runOcr("", "ja")).every((x) => x.line === undefined)).toBe(true);
+    exeWords = [exe("可", 3), exe("能", 3)];
+    expect((await runOcr("", "ja")).every((x) => x.line === undefined)).toBe(true);
   });
 });
