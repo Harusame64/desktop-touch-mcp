@@ -218,7 +218,7 @@ function groupsOf(own: Span[]): Array<Pick<SomElement, "text" | "clickAt" | "reg
   });
 }
 
-function inReadingOrder(labels: SomElement[]): SomElement[] {
+export function inReadingOrder(labels: SomElement[]): SomElement[] {
   const byY = [...labels].sort((a, b) => a.clickAt.y - b.clickAt.y);
   const rows: SomElement[][] = [];
   for (const l of byY) {

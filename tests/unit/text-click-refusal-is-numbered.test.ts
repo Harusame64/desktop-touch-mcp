@@ -319,7 +319,7 @@ describe("a text the first read misses is read once more with the aggressive pre
       : som([el("Cance1", 410, 330, 0.6)])));
     const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "Cancel" }));
     expect(r.context.near.map((c: { text: string }) => c.text)).toEqual(["Cance1"]);
-    expect(texts(r)).toEqual(["Cance1", "Save", "the", "changes?"]);
+    expect(texts(r)).toEqual(["Save", "the", "changes?", "Cance1"]); // reading order: the row above first
   });
 
   it("a second read that fails leaves the first read's refusal (/code-review on #1104)", async () => {
@@ -337,6 +337,34 @@ describe("a text the first read misses is read once more with the aggressive pre
     mockSom.mockImplementation(async () => auto());
     const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" }));
     expect(r.context.reread).toBeUndefined();
+  });
+
+  it("counts nth in reading order across both reads: an added match to the left comes first (/code-review on #1104)", async () => {
+    mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
+      ? som([el("OK", 200, 330, 0.5), el("OK", 410, 330, 0.7)])
+      : som([el("OK", 410, 330, 0.7)])));
+    await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK", nth: 2 });
+    expect(mockMove).toHaveBeenLastCalledWith(410, 330, 0);
+  });
+
+  it("moves the second read's labels into the first read's frame when the window moved between them", async () => {
+    mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
+      ? { ...som([el("Oancel", 430, 350, 0.5)]), origin: { x: RECT.x + 20, y: RECT.y + 20 } }
+      : auto()));
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "Cancel" }));
+    const oancel = r.context.read.find((c: { text: string }) => c.text === "Oancel");
+    expect(oancel.clickAt).toEqual({ x: 410, y: 330 });
+  });
+
+  it("past 50 labels, a refusal still lists the labels the second read added", async () => {
+    const many = Array.from({ length: 60 }, (_, i) => el(`item ${i}`, 120 + (i % 6) * 80, 150 + Math.floor(i / 6) * 14, 0.8));
+    mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
+      ? som([el("Oancel", 410, 380, 0.5)])
+      : som(many)));
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "Cancel" }));
+    expect(r.context.read).toHaveLength(50);
+    expect(texts(r)).toContain("Oancel");
+    expect(r.context.readCut).toContain("11 more not listed");
   });
 
   it("reads again for nth past the first read's matches (/code-review on #1104)", async () => {

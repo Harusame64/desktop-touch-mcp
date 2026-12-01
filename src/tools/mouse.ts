@@ -471,7 +471,7 @@ export const CLICK_TEXT_TEXT =
   "Click the label with this text, read now on the window (windowTitle or hwnd is required) by OCR: for windows UI " +
   "Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole " +
   "label must match, ignoring width, case and spaces, with every kind of dash taken as '-': 'Start' does not match 'Press Start to begin'. When " +
-  "no label reads it, the window is read once more with a stronger preprocess for small captions, and the labels only " +
+  "no label reads it (or fewer than nth do), the window is read once more with a stronger preprocess for small captions, and the labels only " +
   "that read finds are added (reread:'aggressive' in context, or in clickedText when the clicked label is one). Nothing " +
   "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: each " +
   "label's element number, text, clickAt, region and OCR confidence; context.near: labels equal but for the OCR's " +
@@ -754,7 +754,16 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
     ...(cs.length > TEXT_LIST_CAP && { cut: `${cs.length - TEXT_LIST_CAP} more not listed` }),
   });
   if (found.kind === "none") {
-    const readList = listed(found.read);
+    // Past the cap, the labels a second read added are kept: they are why it was made (/code-review on #1104).
+    const only = read.rereadOnly;
+    const readList = only && found.read.length > TEXT_LIST_CAP
+      ? (() => {
+        const added = found.read.filter((c) => c.element !== undefined && only.has(c.element));
+        const rest = found.read.filter((c) => !added.includes(c)).slice(0, Math.max(0, TEXT_LIST_CAP - added.length));
+        const keep = new Set([...rest, ...added]);
+        return { list: found.read.filter((c) => keep.has(c)).map(brief), cut: `${found.read.length - keep.size} more not listed` };
+      })()
+      : listed(found.read);
     const near = listed(found.near);
     return failWith(
       new Error(`TextNotFound: no label on ${where} reads ${JSON.stringify(text)} as a whole (${found.read.length} label(s) read${found.near.length > 0 ? `; ${found.near.length} near, in context.near` : ""}). Nothing was clicked.${next}`),

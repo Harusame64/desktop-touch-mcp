@@ -7,7 +7,7 @@ import { nativeEngine } from "../engine/native-engine.js";
 import { persistCapture } from "../engine/screenshot-cache.js";
 import { pngDimensions } from "./screenshot-response.js";
 import { windowIdentityFor } from "./_capture-space.js";
-import { labelsOf, matchText, type TextTarget } from "./_text-match.js";
+import { labelsOf, matchText, inReadingOrder, type TextTarget } from "./_text-match.js";
 
 export { foldLabel, foldConfusable, hasMatchableText, labelsOf, matchText } from "./_text-match.js";
 export type { TextCandidate, TextTarget } from "./_text-match.js";
@@ -48,7 +48,9 @@ const inside = (p: { x: number; y: number }, r: SomElement["region"]) =>
  *
  * The first read stays the base (/code-review on #1104: adaptive binarisation also splits clean captions and turns
  * texture into labels). The second adds only the labels whose centre lies in no label of the first, numbered after
- * the first's; the text is matched again on the union, so the first read's near candidates are kept. Skipped without
+ * the first's and moved into the first read's frame; the text is matched again on the union, in reading order, so the
+ * first read's near candidates are kept. A second-read label inside a first-read one is dropped even when it reads
+ * better ("OK" under a first-read "0K"): the first's is then in near, and clickable by its number. Skipped without
  * the native preprocess (no binarisation: the same read twice), and a second read that fails leaves the first.
  */
 export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: string, nth?: number): Promise<TextRead> {
@@ -63,11 +65,16 @@ export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: 
     return first;
   }
   let next = first.labels.reduce((m, l) => Math.max(m, l.id), 0);
+  // In the first read's frame: the window may have moved between the reads, and the capture saved is the first's.
+  const o1 = first.som.origin, o2 = second.origin;
+  const dx = o1 && o2 ? o1.x - o2.x : 0, dy = o1 && o2 ? o1.y - o2.y : 0;
   const added = numbered(second)
+    .map((l) => ({ ...l, clickAt: { x: l.clickAt.x + dx, y: l.clickAt.y + dy }, region: { ...l.region, x: l.region.x + dx, y: l.region.y + dy } }))
     .filter((l) => !first.labels.some((f) => inside(l.clickAt, f.region)))
     .map((l) => ({ ...l, id: ++next }));
   if (added.length === 0) return first;
-  const labels = [...first.labels, ...added];
+  // In reading order, as matchText's nth counts and the refusal lists (/code-review on #1104).
+  const labels = inReadingOrder([...first.labels, ...added]);
   return { found: matchText(labels, text, nth), labels, som: first.som, reread: true, rereadOnly: new Set(added.map((l) => l.id)) };
 }
 
@@ -76,7 +83,7 @@ export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: 
  * mouse_click({captureId, element}) — no screenshot round trip (the user's direction after the OCR-click benchmark,
  * 2026-12-01: text first, numbers second). The image saved is the SoM bitmap; its badges are the labels' numbers,
  * except that an element split into labels has its badge with no mark (clicking it is refused) and the labels split
- * from it have numbers with no badge. undefined when nothing was read, the read has no image or no screen origin, or
+ * from it, or added by a second read, have numbers with no badge. undefined when nothing was read, the read has no image or no screen origin, or
  * the save fails: the refusal then lists without numbers.
  */
 export function saveTextRead(read: TextRead): string | undefined {
