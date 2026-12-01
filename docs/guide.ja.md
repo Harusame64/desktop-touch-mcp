@@ -233,7 +233,7 @@ mouse_click(x=500, y=300, homing=false)
 
 `homing` パラメータは `mouse_click` / `mouse_drag` / `scroll` で使えます。キャッシュは `screenshot()` / `focus_window()` / `workspace_snapshot()` 呼び出し時に自動更新されます。
 
-### `mouse_click` の画像座標（origin + scale）
+### `mouse_click` で押す場所の指定（画像座標・captureId・文字・番号）
 
 `dotByDotMaxDimension` を付けて `dotByDot` のスクリーンショットを撮ると、返事に `origin` と `scale` が出ます。画面座標を自分で計算する代わりに、その値を `mouse_click` にそのまま渡します。
 
@@ -248,9 +248,14 @@ mouse_click(x=640, y=300, origin={x:0, y:120}, scale=0.6667, windowTitle="Chrome
 
 1 ピクセルのずれや倍率の取り違えが起きなくなります。origin / scale を渡さなければ、`x` / `y` はこれまでどおり画面の絶対座標です。
 
-キャプチャそのものを渡すこともできます。`mouse_click(captureId=<capture.captureId>, x=640, y=300)` は、返事の `{"capture": …}` にある `captureId` を受け取り、そのキャプチャに保存された origin と scale で点を決めます。origin を写し間違えたり、古い値を使ったりすることがありません。クリックはキャプチャした窓に届きます。その後に窓が動いたり大きさが変わったりしていれば、点は窓の角について動き、返事の `capture.windowMoved` がずれを、`capture.windowResized` が新しい大きさを示します。その点の中身がキャプチャの後に変わっていれば（スクロールした、リストが並び替わった）、`capture.atPoint.changed` が `true` になり、撮り直しを促す警告が付きます。クリックはそのまま行います。窓が閉じた、またはそのハンドルが別の窓を指すようになったときは拒否し（`CaptureWindowGone`）、何も押しません。
+キャプチャそのものを渡すこともできます。`mouse_click(captureId=<capture.captureId>, x=640, y=300)` は、返事の `{"capture": …}` にある `captureId` を受け取り、そのキャプチャに保存された origin と scale で点を決めます。origin を写し間違えたり、古い値を使ったりすることがありません。クリックはキャプチャした窓に届きます。その後に窓が動いていれば、点は窓の左上の角について動きます。大きさが変わっても、点の倍率は変えません。返事の `capture.windowMoved` がずれを、`capture.windowResized` が新しい大きさを示します。その点の中身がキャプチャの後に変わっていれば（スクロールした、リストが並び替わった）、`capture.atPoint.changed` が `true` になり、撮り直しを促す警告が付きます。クリックはそのまま行います。窓が閉じた、またはそのハンドルが別の窓を指すようになったときは拒否し（`CaptureWindowGone`）、何も押しません。
 
-UI Automation が中を読めない窓（ゲーム、Flash / Ruffle の動画、canvas のアプリ）では、ラベルを文字で押せます。`mouse_click(windowTitle="Ruffle", text="Start")` は、窓をその場で OCR で読み、ラベル全体が「Start」と読めるものを押します（`Press Start to begin` は当たりません）。そう読めるラベルが無ければ何も押さず、読めたものを返事に並べます（`TextNotFound`、`context.read`）。凝った書体は `STRRT` のように読まれることがあるので、その文字で呼び直せます。そう読めるラベルが複数あれば（`TextNotUnique`）、それらと、ほかに読めたものすべてを並べるので、目当てのラベルの下や隣に何があるかで見分けられます。返事に `context.captureId` があれば、各ラベルに番号が付いています。`mouse_click(captureId=<context.captureId>, element=<番号>)` で押せます。無ければ `nth` を渡します。最初に読んで見つからなかったときは、前処理を強めてもう一度読みます。ダイアログの 9 px の OK / Cancel のような小さな文字も読めます。ただし、そこで見つかったものは押さず、番号付きで `context.near` に並べるので、`mouse_click(captureId=…, element=…)` で押してください（`desktop_discover` はこの読み直しをしません）。lease を使って押すなら、`desktop_discover(target={windowTitle:"Ruffle"}, query="Start")` がもっとゆるく OCR のラベルを探し（ラベルの一部や、OCR が取り違えやすい字も拾います）、ラベル全体が合うものを先に並べます。選んだものを `desktop_act(lease)` で押します。読むたびに文字が変わるときは、`screenshot(detail="som", windowTitle="Ruffle")` がラベルに番号を振った画像を返します。画像を見て、`mouse_click(captureId=<その captureId>, element=3)` のように番号で押します。
+UI Automation が中を読めない窓（ゲーム、Flash / Ruffle の動画、canvas のアプリ）では、ラベルを文字で押せます。`mouse_click(windowTitle="Ruffle", text="Start")` は、窓をその場で OCR で読み、ラベル全体が「Start」と読めるものを押します（`Press Start to begin` は当たりません）。
+
+- **見つからないとき（`TextNotFound`）**: 何も押さず、読めたものを `context.read` に並べます。凝った書体は `STRRT` のように読まれることがあるので、その文字で呼び直せます。最初に読んで見つからなかったときは、前処理を強めてもう一度読むので、ダイアログの 9 px の OK / Cancel のような小さな文字も拾えます。ただし、そこで見つかったものは押さずに番号付きで `context.near` に並べるので、`mouse_click(captureId=…, element=…)` で押してください（`desktop_discover` はこの読み直しをしません）。
+- **複数見つかったとき（`TextNotUnique`）**: それらと、ほかに読めたものすべてを並べるので、目当てのラベルの下や隣に何があるかで見分けられます。返事に `context.captureId` があれば各ラベルに番号が付いているので、`mouse_click(captureId=<context.captureId>, element=<番号>)` で押します。無ければ `nth` を渡します。
+- **lease で押すとき**: `desktop_discover(target={windowTitle:"Ruffle"}, query="Start")` がもっとゆるく OCR のラベルを探し（ラベルの一部や、OCR が取り違えやすい字も拾います）、ラベル全体が合うものを先に並べます。選んだものを `desktop_act(lease)` で押します。
+- **読むたびに文字が変わるとき**: `screenshot(detail="som", windowTitle="Ruffle")` がラベルに番号を振った画像を返します。画像を見て、`mouse_click(captureId=<その captureId>, element=3)` のように番号で押します。
 
 OCR は Windows の地域設定（形式）の言語で読みます。別の言語で読ませるには `DESKTOP_TOUCH_OCR_LANG` を設定します（「[リカバリと lease](#リカバリと-lease)」を参照）。
 
@@ -265,7 +270,7 @@ detail="meta"    — タイトル + 座標のみ（最軽量、~20 tok/窓）
                    省略時: dotByDot・region・displayId のどれかがあれば "image"、無ければ "meta"
                    （mode:"background" と diffMode:true はどちらでも画像を返す）
 dotByDot=true    — 1:1 WebP。image_px + origin = screen_px
-region={x,y,w,h} — windowTitle と一緒なら、返事の origin からの窓内の座標（ブラウザの枠を除くときに）
+region={x,y,w,h} — windowTitle と一緒なら、窓の表示枠の左上（返事の origin）からの座標（ブラウザの枠を除くときに）
                    windowTitle 無しなら、仮想スクリーンの座標
 diffMode=true    — 初回 I-frame、以降は変化した窓のみ P-frame（~160 tok）
 ```
