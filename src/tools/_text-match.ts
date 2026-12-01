@@ -51,7 +51,7 @@ export function foldLabel(text: string): string {
  * only this way is never clicked: it is listed as `near` for the caller to choose.
  */
 export function foldConfusable(text: string): string {
-  return foldLabel(text)
+  return oneEllipsis(foldLabel(text))
     .replace(/[\u30fc\uff70\u30fb\u00b7]/gu, "-")
     .replace(/0/gu, "o")
     .replace(/[1i|]/gu, "l");
@@ -68,26 +68,31 @@ export function foldConfusable(text: string): string {
 const ELLIPSIS_SRC = String.raw`(?:\.{2,}|・{2,}|。{2,}|:)`;
 const ACCESS_KEY = new RegExp(String.raw`(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\u30fc])\([a-z]\)(?=${ELLIPSIS_SRC}?$)`, "u");
 /**
- * For near only: the key letter read as a look-alike (開く(0)..., ツール(1)) and the ー before it read as "-" (カラ-(C))
- * (/code-review on #1095).
+ * For near only: the key letter read as one of foldConfusable's look-alikes (開く(0)..., ツール(1)), and the ー before
+ * it read as "-", "・" or "·" (カラ-(C), カラ・(C)), after kana or kanji only (/code-review on #1095 and #1108).
  */
-const ACCESS_KEY_LOOSE = new RegExp(String.raw`(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\u30fc-])\([a-z0-9|]\)(?=${ELLIPSIS_SRC}?$)`, "u");
+const KANA_KANJI = String.raw`\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}`;
+const ACCESS_KEY_LOOSE = new RegExp(
+  String.raw`(?<=[${KANA_KANJI}\u30fc]|[${KANA_KANJI}][-\u30fb\u00b7])\([a-z01|]\)(?=${ELLIPSIS_SRC}?$)`, "u");
 /** An ellipsis as OCR reads it ("...", "・・・", "。。。", "..") or a caption's colon, at the end. */
 const ELLIPSIS = new RegExp(`${ELLIPSIS_SRC}$`, "u");
-/** The ellipsis written one way, so "印刷..." finds "印刷(P)・・・"; a colon is left as it is. */
-const oneEllipsis = (t: string): string => t.replace(/(?:\.{2,}|・{2,}|。{2,})$/u, "...");
+/** The ellipsis written one way, for near only ("印刷..." finds "印刷(P)・・・"); a colon is left as it is. */
+function oneEllipsis(t: string): string {
+  return t.replace(/(?:\.{2,}|・{2,}|。{2,})$/u, "...");
+}
 
 /**
  * The forms a label also answers to without its access key: with and without the ellipsis or colon after it
  * ("開く(O)..." is "開く..." and "開く"), and with the key but no ellipsis ("開く(O)"). Empty when it has no key.
- * `fold` is foldLabel or foldConfusable; with foldConfusable a look-alike key letter counts as a key too.
+ * `loose` (near only) folds by foldConfusable, so a look-alike key letter counts as a key and any ellipsis is "...".
  */
-function withoutAccessKey(text: string, fold: (t: string) => string): string[] {
+function withoutAccessKey(text: string, loose: boolean): string[] {
   const folded = foldLabel(text);
-  const key = fold === foldConfusable ? ACCESS_KEY_LOOSE : ACCESS_KEY;
+  const key = loose ? ACCESS_KEY_LOOSE : ACCESS_KEY;
   if (!key.test(folded)) return [];
   const bare = folded.replace(key, "");
-  return [...new Set([oneEllipsis(bare), bare.replace(ELLIPSIS, ""), folded.replace(ELLIPSIS, "")])]
+  const fold = loose ? foldConfusable : foldLabel;
+  return [...new Set([bare, bare.replace(ELLIPSIS, ""), folded.replace(ELLIPSIS, "")])]
     .filter((form) => form !== folded)
     .map(fold);
 }
@@ -100,14 +105,14 @@ export function wholeLabelMatch(label: string, query: string): "exact" | "key" |
   const wanted = foldLabel(query);
   if (wanted === "") return null;
   if (foldLabel(label) === wanted) return "exact";
-  return withoutAccessKey(label, foldLabel).includes(wanted) ? "key" : null;
+  return withoutAccessKey(label, false).includes(wanted) ? "key" : null;
 }
 
 /** Whether `label` equals `query` only through the OCR's look-alike letters (with or without its access key). */
 export function nearLabelMatch(label: string, query: string): boolean {
   const loose = foldConfusable(query);
   if (loose === "") return false;
-  return foldConfusable(label) === loose || withoutAccessKey(label, foldConfusable).includes(loose);
+  return foldConfusable(label) === loose || withoutAccessKey(label, true).includes(loose);
 }
 
 /**

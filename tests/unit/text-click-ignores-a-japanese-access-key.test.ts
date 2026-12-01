@@ -62,11 +62,27 @@ describe("mouse_click({text}) and a Japanese access key", () => {
     expect(wholeLabelMatch("開く(0)...", "開く")).toBeNull();
   });
 
-  it("an ellipsis read as ・・・, 。。。 or .. is an ellipsis", () => {
+  it("an ellipsis read as ・・・, 。。。 or .. is an ellipsis for near, either way round", () => {
     for (const label of ["印刷(P)・・・", "印刷(P)。。。", "印刷(P).."]) {
-      expect(wholeLabelMatch(label, "印刷...")).toBe("key");
+      expect(nearOf([el(label, 30)], "印刷...")).toEqual([label]);
+      expect(nearOf([el(label, 30)], "印刷(P)...")).toEqual([label]);
       expect(wholeLabelMatch(label, "印刷")).toBe("key");
     }
+    expect(nearOf([el("印刷...", 30)], "印刷・・・")).toEqual(["印刷..."]);
+    expect(nearOf([el("印刷・・・", 30)], "印刷...")).toEqual(["印刷・・・"]);
+  });
+
+  it("the ellipsis as read still finds the label (印刷・・・ for 印刷(P)・・・, as on main)", () => {
+    expect(wholeLabelMatch("印刷(P)・・・", "印刷・・・")).toBe("key");
+  });
+
+  it("a number that is content is not a look-alike key (手順(2)), and a Latin label's dash does not open one (Zoom-(1))", () => {
+    expect(nearOf([el("手順(2)", 30), el("図(3)", 90)], "手順")).toEqual([]);
+    expect(nearOf([el("Zoom-(1)", 30)], "Zoom-")).toEqual([]);
+  });
+
+  it("the ー before the key read as ・ also opens a look-alike key (カラ・(C))", () => {
+    expect(nearOf([el("カラ・(C)", 30)], "カラー")).toEqual(["カラ・(C)"]);
   });
 
   it("a query that names the key but not the ellipsis finds the label as near", () => {
