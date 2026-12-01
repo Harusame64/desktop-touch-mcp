@@ -42,7 +42,27 @@ describe("a label split over two engine lines on one row is one word again", () 
   });
 });
 
+describe("the join in the pipeline's order (/code-review on #1107)", () => {
+  it("the element pass still joins the right line's tail to the joined word (言語版 ▼)", () => {
+    const words = [...languageButton, w("▼", 2010, 384, 18, 22, 35)];
+    const texts = clusterOcrWords(mergeNearbyWords(words)).map((e) => e.text);
+    expect(texts.some((t) => t.endsWith("120 個の言語版▼"))).toBe(true);
+    expect(texts).not.toContain("▼");
+  });
+
+  it("halves whose boxes overlap by a pixel still join", () => {
+    const words = [w("個", 1851, 382, 26, 26, 34), w("の", 1880, 384, 25, 24, 34), w("言", 1904, 383, 25, 25, 35), w("語", 1932, 383, 26, 25, 35)];
+    expect(mergeNearbyWords(words).map((m) => m.text)).toEqual(["個の言語"]);
+  });
+});
+
 describe("lines #1092 keeps apart stay apart", () => {
+  it("Latin cells on separate engine lines stay apart however close (Size | Date, 4 px at 20 px)", () => {
+    const words = [w("Size", 100, 50, 40, 20, 1), w("Date", 144, 50, 40, 20, 2)];
+    expect(mergeNearbyWords(words).map((m) => m.text)).toEqual(["Size", "Date"]);
+    expect(clusterOcrWords(words).map((e) => e.text)).toEqual(["Size", "Date"]);
+  });
+
   it("Task Manager: 〇 | タスクを終了する, 18 px apart at 23 px", () => {
     const words = [
       w("〇", 1312, 137, 31, 31, 13),
