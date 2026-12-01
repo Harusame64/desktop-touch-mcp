@@ -3268,7 +3268,8 @@ try {
 
 /**
  * Reason why a window is considered "UIA-Blind".
- * - "too-few-elements"  : total element count is below the sparse threshold
+ * - "too-few-elements"  : total element count is below the sparse threshold, or the read is nothing but the system
+ *                         title bar, or the title bar and one element with no name and no pattern (uiaReadIsSparse)
  * - "single-giant-pane" : a single Pane covers ≥90% of the window area,
  *                         suggesting a non-accessible renderer (game, RDP, etc.)
  */
@@ -3343,7 +3344,8 @@ export function uiaReadIsSparse(result: Pick<UiElementsResult, "elementCount" | 
   if (contentCount === 0) return true;
   if (contentCount !== 1) return false;
   const content = result.elements.filter((el) => !chrome.has(el));
-  return content.length === 1 && content[0]!.name.trim() === "" && content[0]!.patterns.length === 0;
+  // The PowerShell road can carry a null name or patterns (a JSON null from $null); null is blank.
+  return content.length === 1 && (content[0]!.name ?? "").trim() === "" && (content[0]!.patterns ?? []).length === 0;
 }
 
 /**
@@ -3381,7 +3383,8 @@ export function detectUiaBlind(
 
   // Condition A: total element count is critically low, or there is nothing but the system title bar. The caption is
   // not taken off the count in general: a message box or a tool window has two to four controls of its own and UIA
-  // reads them well (win2: a 4-button tool window would have read blind). Ruffle has none (#1086).
+  // reads them well (win2: a 4-button tool window would have read blind). Ruffle has none (#1086); a drawn canvas
+  // has one blank surface (internal #449).
   if (uiaReadIsSparse(result)) {
     return { blind: true, reason: "too-few-elements" };
   }

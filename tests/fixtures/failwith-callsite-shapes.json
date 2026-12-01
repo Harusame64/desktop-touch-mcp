@@ -454,21 +454,21 @@
     },
     {
       "file": "src/tools/screenshot.ts",
-      "line": 1071,
+      "line": 1072,
       "tool": "screenshot",
       "errKind": "string-literal",
       "contextShape": "none"
     },
     {
       "file": "src/tools/screenshot.ts",
-      "line": 1556,
+      "line": 1557,
       "tool": "screenshot",
       "errKind": "string-literal",
       "contextShape": "object-plain"
     },
     {
       "file": "src/tools/screenshot.ts",
-      "line": 1668,
+      "line": 1669,
       "tool": "get_screen_info",
       "errKind": "identifier",
       "contextShape": "none"

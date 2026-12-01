@@ -160,7 +160,7 @@ export const screenshotSchema = {
     .default("auto")
     .describe(
       "OCR fallback behaviour when detail='text'. " +
-      "'auto' (default): fire Windows OCR if UIA returns 0 actionable elements OR hints.uiaSparse=true (UIA returned <5 elements, typical for Chrome, or nothing but the window's title bar, typical for canvas apps). " +
+      "'auto' (default): fire Windows OCR if UIA returns 0 actionable elements OR hints.uiaSparse=true (UIA returned <5 elements, typical for Chrome, or nothing but the window's title bar, or the title bar and one element with no name and no pattern, typical for canvas apps). " +
       "'always': always augment actionable[] with OCR words. " +
       "'never': disable OCR entirely."
     ),
@@ -853,7 +853,7 @@ export const screenshotHandler = async (args: {
         // Compute hints from raw UIA output
         const winui3 = WINUI3_CLASS_RE.test(raw?.windowClassName ?? "");
         // A read of nothing but the system title bar is sparse too: a window whose content UIA cannot see still has
-        // its caption (Ruffle, #1086).
+        // its caption (Ruffle, #1086); so is the title bar and one blank surface (a drawn canvas, internal #449).
         const uiaSparse = raw !== null && uiaReadIsSparse(raw);
         const cacheStateHints = buildCacheStateHints(targetHwnd, invalidation);
         const hints: {
@@ -880,7 +880,8 @@ export const screenshotHandler = async (args: {
         // OCR fallback — fires when:
         //   - always requested, OR
         //   - auto + UIA has no actionable elements, OR
-        //   - auto + UIA is sparse (< 5 elements, typical for Chrome, or nothing but the title bar: canvas apps)
+        //   - auto + UIA is sparse (< 5 elements, typical for Chrome, or nothing but the title bar or the title bar and
+        //     one blank surface: canvas apps)
         const shouldOcr =
           !ocrTerminalTried && (ocrFallback === "always" ||
           (ocrFallback === "auto" && (result.actionable.length === 0 || uiaSparse || isChromium)));

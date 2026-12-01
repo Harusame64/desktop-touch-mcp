@@ -32,6 +32,12 @@ describe("a caption and one blank surface is UIA-blind", () => {
     expect(detectUiaBlind(read("painted")).blind).toBe(true);
   });
 
+  it("a null name or patterns (the PowerShell road) reads as blank, without throwing (/code-review on #1096)", () => {
+    const nulls = read("canvas-100");
+    nulls.elements = nulls.elements.map((el) => (el.controlType === "Pane" ? { ...el, name: null, patterns: null } as unknown as typeof el : el));
+    expect(uiaReadIsSparse(nulls)).toBe(true);
+  });
+
   it("one element beside the caption that has a name or a pattern is not blind", () => {
     const named = read("canvas-100");
     named.elements = named.elements.map((el) => (el.controlType === "Pane" ? { ...el, name: "Drawing area" } : el));
