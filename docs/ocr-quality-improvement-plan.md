@@ -373,6 +373,8 @@ screenshot(ocrFallback=always)
 | R6 | OCR lane の性能コスト | blind ターゲットで UIA + visual + OCR の 3 lane 並列起動になる。`runSomPipeline` は数百ms〜1s 級。必要なら `ocr_lane_budget_ms` を env flag で付ける余地を残す |
 | R7 | Golden fixture の再現性 | 時間経過で Outlook 画面が変わっても OCR テストは画像ピクセルしか見ないため影響なし。fixture 差し替え時は `expected.json` の `known-correct` / `known-broken` も同時更新 |
 
+> **2026-12-01 note:** the golden fixture is no longer an Outlook PWA capture. It is `tests/fixtures/ocr/source.html`, a page this repo writes, captured from a browser opened with a throwaway profile (`page.png`; see `tests/fixtures/ocr/README.md`). The user decided not to capture their own apps or mail; the Outlook mentions above are the plan as it was written.
+
 ---
 
 ## 関連ファイル（読解済み）
