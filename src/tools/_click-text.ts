@@ -37,6 +37,9 @@ function readOf(som: SomPipelineResult, text: string, nth?: number): TextRead {
   return { found: matchText(labels, text, nth), labels, som };
 }
 
+/** A label only the second read found is clicked from this OCR confidence (win2's dialog OK: 0.63). */
+const REREAD_CLICK_CONFIDENCE = 0.5;
+
 const inside = (p: { x: number; y: number }, r: SomElement["region"]) =>
   p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
 
@@ -48,7 +51,7 @@ const inside = (p: { x: number; y: number }, r: SomElement["region"]) =>
  *
  * The first read stays the base (/code-review on #1104: adaptive binarisation also splits clean captions and turns
  * texture into labels). The second adds only the labels whose centre lies in no label of the first, numbered after
- * the first's and moved into the first read's frame; the text is matched again on the union, in reading order, so the
+ * the first's; the text is matched again on the union, in reading order, so the
  * first read's near candidates are kept. A second-read label inside a first-read one is dropped even when it reads
  * better ("OK" under a first-read "0K"): the first's is then in near, and clickable by its number. Skipped without
  * the native preprocess (no binarisation: the same read twice), and a second read that fails leaves the first.
@@ -64,18 +67,27 @@ export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: 
   } catch {
     return first;
   }
-  let next = first.labels.reduce((m, l) => Math.max(m, l.id), 0);
-  // In the first read's frame: the window may have moved between the reads, and the capture saved is the first's.
+  // The two reads must be of the window in one place: moved between them, the first read's labels and the saved
+  // capture are not where the second read's are, and a point moved into one frame is wrong in the other (/code-review
+  // on #1104). Then the second read is not used.
   const o1 = first.som.origin, o2 = second.origin;
-  const dx = o1 && o2 ? o1.x - o2.x : 0, dy = o1 && o2 ? o1.y - o2.y : 0;
+  if (!o1 || !o2 || o1.x !== o2.x || o1.y !== o2.y) return first;
+  let next = first.labels.reduce((m, l) => Math.max(m, l.id), 0);
   const added = numbered(second)
-    .map((l) => ({ ...l, clickAt: { x: l.clickAt.x + dx, y: l.clickAt.y + dy }, region: { ...l.region, x: l.region.x + dx, y: l.region.y + dy } }))
     .filter((l) => !first.labels.some((f) => inside(l.clickAt, f.region)))
     .map((l) => ({ ...l, id: ++next }));
   if (added.length === 0) return first;
   // In reading order, as matchText's nth counts and the refusal lists (/code-review on #1104).
   const labels = inReadingOrder([...first.labels, ...added]);
-  return { found: matchText(labels, text, nth), labels, som: first.som, reread: true, rereadOnly: new Set(added.map((l) => l.id)) };
+  const rereadOnly = new Set(added.map((l) => l.id));
+  let found = matchText(labels, text, nth);
+  // Adaptive binarisation can make a short label out of texture: a match only the second read has is clicked when the
+  // OCR is reasonably sure of it, and otherwise listed for the caller to choose by number (nothing doubtful is clicked).
+  if (found.kind === "one" && found.target.element !== undefined && rereadOnly.has(found.target.element)
+      && (found.target.confidence ?? 0) < REREAD_CLICK_CONFIDENCE) {
+    found = { kind: "none", read: labels.map((l) => ({ text: l.text, clickAt: { ...l.clickAt }, region: { ...l.region }, element: l.id, ...(Number.isFinite(l.confidence) && { confidence: l.confidence }) })), near: [found.target] };
+  }
+  return { found, labels, som: first.som, reread: true, rereadOnly };
 }
 
 /**

@@ -347,13 +347,35 @@ describe("a text the first read misses is read once more with the aggressive pre
     expect(mockMove).toHaveBeenLastCalledWith(410, 330, 0);
   });
 
-  it("moves the second read's labels into the first read's frame when the window moved between them", async () => {
+  it("does not use the second read when the window moved between the reads (/code-review on #1104)", async () => {
     mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
-      ? { ...som([el("Oancel", 430, 350, 0.5)]), origin: { x: RECT.x + 20, y: RECT.y + 20 } }
+      ? { ...aggressive(), origin: { x: RECT.x + 20, y: RECT.y + 20 } }
       : auto()));
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" }));
+    expect(mockClick).not.toHaveBeenCalled();
+    expect(r.code).toBe("TextNotFound");
+    expect(r.context.reread).toBeUndefined();
+    expect(texts(r)).toEqual(["QVOK dialog", "Save the changes?"]);
+  });
+
+  it("does not click a match only the second read has when the OCR is unsure of it; lists it in near with its number", async () => {
+    mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
+      ? som([el("OK", 330, 330, 0.3)])
+      : auto()));
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" }));
+    expect(mockClick).not.toHaveBeenCalled();
+    expect(r.code).toBe("TextNotFound");
+    expect(r.context.near.map((c: { text: string; element: number }) => c.text)).toEqual(["OK"]);
+    expect(r.context.near[0].element).toEqual(expect.any(Number));
+  });
+
+  it("caps the list at 50 even when the second read adds more (/code-review on #1104)", async () => {
+    const noise = Array.from({ length: 70 }, (_, i) => el(`x${i}`, 20 + (i % 10) * 55, 20 + Math.floor(i / 10) * 25, 0.3));
+    mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
+      ? som(noise)
+      : som(Array.from({ length: 55 }, (_, i) => el(`item ${i}`, 30 + (i % 5) * 110, 230 + Math.floor(i / 5) * 14, 0.8)))));
     const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "Cancel" }));
-    const oancel = r.context.read.find((c: { text: string }) => c.text === "Oancel");
-    expect(oancel.clickAt).toEqual({ x: 410, y: 330 });
+    expect(r.context.read).toHaveLength(50);
   });
 
   it("past 50 labels, a refusal still lists the labels the second read added", async () => {

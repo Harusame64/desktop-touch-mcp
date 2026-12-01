@@ -758,7 +758,7 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
     const only = read.rereadOnly;
     const readList = only && found.read.length > TEXT_LIST_CAP
       ? (() => {
-        const added = found.read.filter((c) => c.element !== undefined && only.has(c.element));
+        const added = found.read.filter((c) => c.element !== undefined && only.has(c.element)).slice(0, TEXT_LIST_CAP);
         const rest = found.read.filter((c) => !added.includes(c)).slice(0, Math.max(0, TEXT_LIST_CAP - added.length));
         const keep = new Set([...rest, ...added]);
         return { list: found.read.filter((c) => keep.has(c)).map(brief), cut: `${found.read.length - keep.size} more not listed` };
