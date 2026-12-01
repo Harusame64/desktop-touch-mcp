@@ -96,9 +96,23 @@ export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: 
     .map((l) => ({ ...l, id: ++next }));
   if (added.length === 0) return first;
   const rereadOnly = new Set(added.map((l) => l.id));
-  const onAdded = matchText(inReadingOrder(added), text, nth);
+  let onAdded = matchText(inReadingOrder(added), text, nth);
   const labels = inReadingOrder([...first.labels, ...added]);
-  if (onAdded.kind === "one") return { found: onAdded, labels, som: first.som, reread: true, rereadOnly };
+  if (onAdded.kind === "one") {
+    // One match among the added is clicked only when nothing else on the window may be it: a first-read near candidate
+    // ("0K"), or a first-read label at which the second read reads the text too (the second read's label there was not
+    // added). Otherwise they are all listed as matches for the caller to choose (/code-review on #1104: ok_printer's
+    // OK under Printer read "0K", the one under Scanner missed — the second read's one "OK" would have won).
+    const alsoHere = numbered(som2)
+      .filter((l) => firstSawIt(l, first.labels) && matchText([l], text).kind === "one")
+      .flatMap((l) => first.labels.filter((f) => inside(l.clickAt, f.region)));
+    const others = [
+      ...first.found.near,
+      ...alsoHere.map((f) => ({ text: f.text, clickAt: { ...f.clickAt }, region: { ...f.region }, element: f.id, ...(Number.isFinite(f.confidence) && { confidence: f.confidence }) })),
+    ].filter((c, i, all) => all.findIndex((d) => d.element === c.element) === i);
+    if (others.length === 0) return { found: onAdded, labels, som: first.som, reread: true, rereadOnly };
+    onAdded = { kind: "several", matches: [onAdded.target, ...others] };
+  }
   // Several matches among the added, or none: refused, listing the first read and up to REREAD_LIST_CAP added labels —
   // the matches first, then the near candidates, then by OCR confidence.
   const near = [...first.found.near, ...(onAdded.kind === "none" ? onAdded.near : [])];

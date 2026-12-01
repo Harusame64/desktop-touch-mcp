@@ -473,8 +473,9 @@ export const CLICK_TEXT_TEXT =
   "label must match, ignoring width, case and spaces, with every kind of dash taken as '-': 'Start' does not match 'Press Start to begin'. When " +
   "no label reads it, the window is read once more with a stronger preprocess for small captions (a few hundred ms more " +
   "on a dialog, more on a large window at high DPI). That read only adds labels where the first saw nothing (it never " +
-  "re-reads a label the first read): such a label reading the text is clicked with a warning, and a refusal also lists " +
-  "up to ten of them (reread:'aggressive'). Nothing " +
+  "re-reads a label the first read): such a label reading the text is clicked with a warning when nothing else may be " +
+  "it (a first-read look-alike such as '0K' makes it a refusal with both listed), and a refusal also lists every added " +
+  "match or near label and up to ten others (reread:'aggressive'). Nothing " +
   "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: each " +
   "label's element number, text, clickAt, region and OCR confidence; context.near: labels equal but for the OCR's " +
   "o/0, l/1/i, or for a Japanese access key such as 'ヘルプ(H)'). When several match, nothing is clicked and " +

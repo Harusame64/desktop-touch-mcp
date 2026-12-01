@@ -372,6 +372,16 @@ describe("a text the first read misses is read once more with the aggressive pre
     expect(r.code).toBe("TextNotFound");
   });
 
+  it("ok_printer: one OK read '0K', the other missed — the second read's one OK is not clicked; both are listed (/code-review on #1104)", async () => {
+    mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
+      ? som([el("OK", 192, 343, 0.6), el("OK", 412, 343, 0.6)])
+      : som([el("Printer", 192, 300, 0.7), el("Scanner", 412, 300, 0.7), el("0K", 192, 343, 0.5)])));
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" }));
+    expect(mockClick).not.toHaveBeenCalled();
+    expect(r.code).toBe("TextNotUnique");
+    expect(r.context.matches.map((c: { text: string }) => c.text).sort()).toEqual(["0K", "OK"]);
+  });
+
   it("every added match a refusal names has a number that clicks, past the cap of 10 (/code-review on #1104)", async () => {
     const oks = Array.from({ length: 12 }, (_, i) => el("OK", 60 + (i % 6) * 90, 320 + Math.floor(i / 6) * 40, 0.5));
     mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive" ? som(oks) : auto()));
