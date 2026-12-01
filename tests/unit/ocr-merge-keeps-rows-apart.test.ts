@@ -48,6 +48,18 @@ describe("mergeNearbyWords merges within the engine's lines", () => {
     expect(clusterOcrWords(ws).map((e) => [e.id, e.text])).toEqual([[1, "左"], [2, "上"], [3, "下"]]);
   });
 
+  it("does not chain two rows of a paragraph through an in-between column's line when ordering (/code-review on #1092)", () => {
+    // Upper A (mid 100), nav X (mid 110, taller), lower B (mid 120): A and X share a row, B does not, so A is before B.
+    const ws = [w("A", 421, 93, 14, 14, 0), w("X", 84, 100, 14, 20, 1), w("B", 415, 113, 14, 14, 2)];
+    expect(mergeNearbyWords(ws).map((m) => m.text)).toEqual(["X", "A", "B"]);
+  });
+
+  it("does not join the SoM element pass across engine lines, even within its gap (internal #456)", () => {
+    // An icon line and its label line on one row, 20 px apart: separate elements.
+    const ws = [w("物", 20, 100, 14, 14, 0), w("Bluetooth", 54, 100, 80, 14, 1)];
+    expect(clusterOcrWords(ws).map((e) => e.text)).toEqual(["物", "Bluetooth"]);
+  });
+
   it("groups the words that have an engine line by it, even when another word has none", () => {
     const ws = [...chained, w("孤", 600, 400, 14, 14)];
     const texts = mergeNearbyWords(ws).map((m) => m.text);
@@ -59,7 +71,11 @@ describe("mergeNearbyWords merges within the engine's lines", () => {
   it("ocrWordsToLines (terminal and scroll read) prints the engine's lines (internal #455)", () => {
     const text = ocrWordsToLines(chained);
     expect(text.split("\n")).toContain("可 能 っ");
-    expect(text.split("\n")).toContain("テ 以");
+    expect(text.split("\n")).toContain("テ 以 オ"); // オ, a third column's line, sits on the lower row
+    // ト and ッ are separate engine lines at one height: one text line, not two (/code-review on #1092).
+    expect(text.split("\n")).toContain("ト ッ");
+    const prompt = [w("PS", 0, 0, 20, 14, 0), w("C:\\>", 24, 0, 30, 14, 0), w("12:03", 600, 0, 40, 14, 1), w("next", 0, 20, 30, 14, 2)];
+    expect(ocrWordsToLines(prompt)).toBe("PS C:\\> 12:03\nnext");
     const noLines = ocrWordsToLines(chained.map(({ line: _l, ...rest }) => rest));
     expect(noLines.split("\n").some((l) => /[可能]/.test(l) && /[テ以]/.test(l))).toBe(true);
   });

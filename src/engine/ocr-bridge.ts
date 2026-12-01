@@ -166,6 +166,11 @@ function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
  * paragraph read as "テ能", "た新"). Words without one (an older win-ocr.exe) are clustered by height as before.
  */
 function groupIntoLines(words: OcrWord[]): OcrWord[][] {
+  return rowsTopToBottom(linesOf(words)).flat().map((line) => [...line].sort((a, b) => a.bbox.x - b.bbox.x));
+}
+
+/** The words by engine line, and those without one clustered by height; in no particular order. */
+function linesOf(words: OcrWord[]): OcrWord[][] {
   const byEngineLine = new Map<number, OcrWord[]>();
   const loose: OcrWord[] = [];
   for (const w of words) {
@@ -174,8 +179,7 @@ function groupIntoLines(words: OcrWord[]): OcrWord[][] {
     if (line) line.push(w);
     else byEngineLine.set(w.line, [w]);
   }
-  const lines = [...byEngineLine.values(), ...clusterByHeight(loose)];
-  return orderTopToBottom(lines).map((line) => [...line].sort((a, b) => a.bbox.x - b.bbox.x));
+  return [...byEngineLine.values(), ...clusterByHeight(loose)];
 }
 
 const midY = (w: OcrWord): number => w.bbox.y + w.bbox.height / 2;
@@ -203,25 +207,29 @@ function clusterByHeight(words: OcrWord[]): OcrWord[][] {
 }
 
 /**
- * Lines top to bottom; lines on one row (mean midpoints within 0.6 of their average height) left to right. The
- * engine lists lines by region (a column, then the next), and SoM numbers elements in this order (/code-review on
- * #1092).
+ * Lines top to bottom, in rows; lines on one row left to right. The engine lists lines by region (a column, then the
+ * next), and SoM numbers elements in this order (/code-review on #1092). A line joins a row when its mean midpoint is
+ * within 0.6 of their average height of the row's first line — the first, not the previous, or an in-between
+ * column's line would chain two rows of a paragraph again — and it does not overlap a line of the row horizontally.
  */
-function orderTopToBottom(lines: OcrWord[][]): OcrWord[][] {
+function rowsTopToBottom(lines: OcrWord[][]): OcrWord[][][] {
   const placed = lines.map((ws) => ({
     ws,
     mid: ws.reduce((sum, w) => sum + midY(w), 0) / ws.length,
     height: ws.reduce((sum, w) => sum + w.bbox.height, 0) / ws.length,
     left: Math.min(...ws.map((w) => w.bbox.x)),
+    right: Math.max(...ws.map((w) => w.bbox.x + w.bbox.width)),
   })).sort((a, b) => a.mid - b.mid);
   const rows: Array<typeof placed> = [];
   for (const line of placed) {
-    const row = rows[rows.length - 1];
-    const prev = row?.[row.length - 1];
-    if (row && prev && Math.abs(line.mid - prev.mid) < ((line.height + prev.height) / 2) * 0.6) row.push(line);
+    const row = rows.find((r) =>
+      Math.abs(line.mid - r[0]!.mid) < ((line.height + r[0]!.height) / 2) * 0.6
+      && r.every((l) => line.right <= l.left || line.left >= l.right));
+    if (row) row.push(line);
     else rows.push([line]);
   }
-  return rows.flatMap((row) => row.sort((a, b) => a.left - b.left).map((l) => l.ws));
+  rows.sort((a, b) => a[0]!.mid - b[0]!.mid);
+  return rows.map((row) => row.sort((a, b) => a.left - b.left).map((l) => l.ws));
 }
 
 function mergeLines(lines: OcrWord[][], gapThreshold: number): OcrWord[] {
@@ -575,18 +583,20 @@ export async function recognizeWindow(
 }
 
 /**
- * Reconstruct lines of text from OCR words by clustering on y-midpoint and
- * sorting horizontally. Used by terminal({action:'read'}) OCR fallback to keep the 2D
- * structure intact (so sinceMarker stays comparable across UIA / OCR sources).
+ * Reconstruct lines of text from OCR words: one text line per visual row, its words left to right. Rows are the
+ * engine's lines (several on one row joined with a space), or for words without one, clustered on y-midpoint. Used by
+ * terminal({action:'read'}) OCR fallback to keep the 2D structure intact (so sinceMarker stays comparable across
+ * UIA / OCR sources).
  */
 export function ocrWordsToLines(words: OcrWord[]): string {
   if (words.length === 0) return "";
   // Rows are found in the engine's frame, where they are level (see mergeNearbyWords).
   const angle = sharedRowAngle(words);
   const level = angle === undefined ? words : words.map((w) => turnCentre(w, -angle));
-  // The engine's lines where the words have them (internal #455, as mergeNearbyWords: #454).
-  return groupIntoLines(level)
-    .map((line) => line.map((w) => w.text).join(" "))
+  // The engine's lines where the words have them (internal #455, as mergeNearbyWords: #454); a row the engine
+  // split into several lines (a prompt and a right-aligned status) stays one text line (/code-review on #1092).
+  return rowsTopToBottom(linesOf(level))
+    .map((row) => row.map((line) => [...line].sort((a, b) => a.bbox.x - b.bbox.x).map((w) => w.text).join(" ")).join(" "))
     .join("\n");
 }
 
@@ -894,7 +904,9 @@ export function decideEffectiveScale(
  * (`elementGapThreshold`, default 35px) to join words that form a single
  * clickable element (e.g., "Save As", "検索 ボタン").
  *
- * The result is a flat array of `SomElement` ordered top→bottom, left→right.
+ * The result is a flat array of `SomElement` ordered top→bottom, left→right. Words of different engine lines
+ * (`OcrWord.line`) are not joined, even within the gap: the engine puts separate items on separate lines, so an
+ * icon stays apart from its label (internal #454; a label the engine splits over two lines stays two: #456).
  */
 export function clusterOcrWords(words: OcrWord[], elementGapThreshold = 35): SomElement[] {
   // Reuse the merge logic with a wider gap to produce element-level groups.
@@ -1195,7 +1207,7 @@ export async function runSomPipeline(
 
   console.error(`[SoM] total pipeline: ${(performance.now() - _somT0).toFixed(1)}ms`);
 
-  // The stage-1 spans as well: the element pass joins neighbours up to 35 px apart ("OK Cancel"), and a caller
+  // The stage-1 spans as well: the element pass joins neighbours on one engine line up to 35 px apart ("OK Cancel"), and a caller
   // matching one label needs them apart (mouse_click({text}), /code-review on #1087).
   const spans = snapped.filter((w) => w.text.trim().length > 0).map((w) => ({
     text: w.text.trim(),

@@ -1185,7 +1185,7 @@ export const terminalReadHandler = async ({
     if (ocrWindowTitle !== null) {
       try {
         const { words } = await recognizeWindow(ocrWindowTitle, ocrLanguage);
-        // Preserve 2D layout: cluster by y, sort by x, join with \n.
+        // Preserve 2D layout: one text line per visual row (the engine's lines), sorted by x, joined with \n.
         // Critical for sinceMarker compatibility with the UIA path.
         raw = ocrWordsToLines(words);
         usedSource = "ocr";
