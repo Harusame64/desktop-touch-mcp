@@ -156,22 +156,70 @@ export function mergeNearbyWords(words: OcrWord[], gapThreshold = 12): OcrWord[]
 
 function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
   if (words.length === 0) return words;
-  return mergeLines(groupIntoLines(words), gapThreshold);
+  return rowsTopToBottom(linesOf(words)).flatMap((row) =>
+    joinTouchingLines(row.map((line) => mergeLines([[...line].sort((a, b) => a.bbox.x - b.bbox.x)], gapThreshold))));
 }
 
 /**
- * The words grouped into lines, top to bottom (lines on one row left to right).
+ * Two engine lines side by side on one row join only where they almost touch: a gap of at most this share of the
+ * shorter height, and a vertical overlap of at least CROSS_LINE_MIN_OVERLAP of it (internal #456). The engine splits a
+ * label over two lines now and then (Wikipedia's 「文A 120 個の」|「言語版」: 3 px apart at ×2, 37 / 26 px tall), while
+ * the icon and label it puts on separate lines are a word space or more apart (win2's ocr-raw-1201 at ×2: 〇 |
+ * タスクを終了する 18 px at 23 px, Settings icons 28–32 px, Notepad word spaces 16–17 px at 29 px).
+ */
+const CROSS_LINE_GAP_RATIO = 0.35;
+const CROSS_LINE_MIN_OVERLAP = 0.7;
+
+/**
+ * Join the last span of each line with the first of the next line on its row where they almost touch (above). The
+ * joined span keeps the left line's `line`, so the element pass treats it as that line's word.
+ */
+function joinTouchingLines(lines: OcrWord[][]): OcrWord[] {
+  const out: OcrWord[] = [];
+  for (const spans of lines) {
+    const prev = out.at(-1);
+    const first = spans[0];
+    if (prev !== undefined && first !== undefined && almostTouching(prev, first)) {
+      out[out.length - 1] = joinSpans(prev, first);
+      out.push(...spans.slice(1));
+    } else {
+      out.push(...spans);
+    }
+  }
+  return out;
+}
+
+function almostTouching(left: OcrWord, right: OcrWord): boolean {
+  const gap = right.bbox.x - (left.bbox.x + left.bbox.width);
+  const shorter = Math.min(left.bbox.height, right.bbox.height);
+  const overlap = Math.min(left.bbox.y + left.bbox.height, right.bbox.y + right.bbox.height) - Math.max(left.bbox.y, right.bbox.y);
+  return shorter > 0 && gap >= -2 && gap <= shorter * CROSS_LINE_GAP_RATIO && overlap >= shorter * CROSS_LINE_MIN_OVERLAP;
+}
+
+function joinSpans(left: OcrWord, right: OcrWord): OcrWord {
+  const top = Math.min(left.bbox.y, right.bbox.y);
+  const bottom = Math.max(left.bbox.y + left.bbox.height, right.bbox.y + right.bbox.height);
+  const rightEdge = Math.max(left.bbox.x + left.bbox.width, right.bbox.x + right.bbox.width);
+  const gap = right.bbox.x - (left.bbox.x + left.bbox.width);
+  const last = left.text.at(-1) ?? "";
+  const separator = gap > Math.min(left.bbox.height, right.bbox.height) * 0.25 && /[a-zA-Z0-9]/.test(last) ? " " : "";
+  const { rowAngle, ...rest } = left;
+  return {
+    ...rest,
+    text: left.text + separator + right.text,
+    bbox: { x: left.bbox.x, y: top, width: rightEdge - left.bbox.x, height: bottom - top },
+    ...(rowAngle !== undefined && rowAngle === right.rowAngle ? { rowAngle } : {}),
+  };
+}
+
+/**
+ * The words by engine line, and those without one clustered by height; in no particular order.
  *
  * Words with the engine's line (`OcrWord.line`) are grouped by it. Re-clustering them by height compares each word
  * with the previous one in mid-y order, so another column's words (or a small kana) at in-between heights chain two
  * rows into one line, and merging that line joined a character of each row (internal #454: Settings' two-row
  * paragraph read as "テ能", "た新"). Words without one (an older win-ocr.exe) are clustered by height as before.
  */
-function groupIntoLines(words: OcrWord[]): OcrWord[][] {
-  return rowsTopToBottom(linesOf(words)).flat().map((line) => [...line].sort((a, b) => a.bbox.x - b.bbox.x));
-}
-
-/** The words by engine line, and those without one clustered by height; in no particular order. */
 function linesOf(words: OcrWord[]): OcrWord[][] {
   const byEngineLine = new Map<number, OcrWord[]>();
   const loose: OcrWord[] = [];
