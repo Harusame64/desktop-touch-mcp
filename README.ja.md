@@ -297,7 +297,7 @@ mouse_click(x, y, captureId? | origin?+scale?) → 最終手段。dotByDot scree
 | ゲーム・動画プレイヤーの背面キャプチャが黒またはハング | DirectX フルスクリーン等は `PW_RENDERFULLCONTENT (flag=2)` でも再描画してくれないことがある。v1.4.4 以降、window-targeted `screenshot(detail='image')` は PrintWindow が何も返さない場合と all-black + zero-variance フレームを返した場合に BitBlt fallback へ自動で切り替わるが、PrintWindow がハングするケースは fallback されない | `screenshot({mode:'background', fullContent:false})` で旧 PrintWindow フラグに切り替え。それでも黒なら default `mode='normal'` の BitBlt fallback が画面の rect を返す (`hints.captureFallbackReason: 'printwindow-all-black'` で識別可能) |
 | UIA 呼び出しのオーバーヘッド | Rust ネイティブ: フォーカス取得 ~2ms、ツリー走査 ~100ms。PowerShell フォールバック: ~300ms | 操作前に `workspace_snapshot` で一括取得し、以降は `diffMode` で差分確認 |
 | `screenshot(detail='text')` で Chrome / WinUI3 の UIA 要素が少ない | この読みは Chromium では浅いまま（`desktop_discover` は 2.1 からページの部品を読む） | ページの部品は `desktop_discover` で。DOM ベースのクリックは `browser_open` + `browser_locate`。視覚確認のみなら `screenshot(detail="image")` |
-| サイトが `document.title` を書き換えると Chromium のタイトル判定が外れる | 判定は末尾の ` - Google Chrome` を頼りにしているが、長いタイトルでは押し出されることがある | ふつうの Chrome として扱われ、UIA が走る。OCR は `ocrFallback='always'` で、または UIA の要素が 5 未満・窓のタイトルバーだけ・タイトルバーと名前もパターンも無い要素 1 つ（描画だけのキャンバス）のとき（`uiaSparse`）に使える |
+| サイトが `document.title` を書き換えると Chromium のタイトル判定が外れる | 判定は末尾の ` - Google Chrome` を頼りにしているが、長いタイトルでは押し出されることがある | ふつうの Chrome として扱われ、UIA が走る。OCR は `ocrFallback='always'` で、または UIA の操作できる要素が 0・要素が 5 未満・窓のタイトルバーだけ・タイトルバーと名前もパターンも無い要素 1 つ（描画だけのキャンバス）のとき（`uiaSparse`）に使える |
 | レイヤーバッファの TTL | 90 秒操作なしでバッファが自動クリア → 次回 `diffMode` が I-frame になる | 長い待機後は `workspace_snapshot` で明示的にリセット |
 
 ---

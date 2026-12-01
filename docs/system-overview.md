@@ -301,7 +301,7 @@ detail="text"   — UIA element-tree JSON. Inspect and operate on buttons / fiel
 detail="meta"   — title + rectangle only. Cheap layout orientation.
 ```
 
-When `detail` is omitted: `image` if `dotByDot`, `region` or `displayId` is given, else `meta`.
+When `detail` is omitted: `image` if `dotByDot`, `region` or `displayId` is given, else `meta`. `mode:"background"` and `diffMode:true` return images either way.
 
 **Coordinate modes at a glance:**
 
@@ -620,7 +620,7 @@ wait_until(condition="process_exited",           target={windowTitle:"Ruffle"})
 | `window_disappears` | `windowTitle` | no window matches the title |
 | `focus_changes` | `fromHwnd` (optional; default: the foreground window when the wait starts) | another window is in front |
 | `element_appears` | `windowTitle`, `elementName` | the UIA element is in the window |
-| `value_changes` | `windowTitle`, `elementName` | the element's value differs from its first read |
+| `value_changes` | `windowTitle`, `elementName` | the element's value differs from its first read (an element that disappears reads as empty, so it counts as a change) |
 | `ready_state` | `windowTitle` | the window is visible and not minimized |
 | `terminal_output_contains` | `windowTitle`, `pattern`, `regex?` | the terminal's output contains the pattern |
 | `element_matches` | `by` (`text` / `regex` / `role` / `ariaLabel`), `pattern`, `scope?`, `port?`, `tabId?` | a browser element matches |
@@ -628,7 +628,7 @@ wait_until(condition="process_exited",           target={windowTitle:"Ruffle"})
 | `file_contains` | `path` (absolute), `pattern`, `regex?`, `fromOffset?` | a new line in the file matches |
 | `process_exited` | `pid`, or `windowTitle` for the process owning that window | the process is gone |
 
-`element_appears`, `value_changes` and `terminal_output_contains` poll at least every 500 ms.
+`element_appears`, `value_changes` and `terminal_output_contains` poll at most once every 500 ms (a smaller `intervalMs` is raised to 500).
 
 `file_contains` answers the first line written after `target.fromOffset` (default: the file's end when the wait starts) that matches, cut to 500 characters, with the byte offset after it; it reads and never writes. `process_exited` answers when the process is gone; there is no exit code, since this server did not start it.
 

@@ -49,7 +49,7 @@ Lease ライフサイクル:
 - `desktop_discover` のレスポンスに `softExpiresAtMs` (TTL の約 60%) が含まれます。これを過ぎたら lease 自体は valid でも proactive に `desktop_discover` を再実行することを推奨。`lease.expiresAtMs` だけが本当の correctness 境界です。
 - TTL は `view` モード (`action`/`explore`/`debug`)、entity 数、レスポンスサイズに応じて伸縮 (上限 60 秒)。
 - `DESKTOP_TOUCH_DISABLE_FUKUWARAI_V2=1` で V1 ツール (`get_windows` / `get_ui_elements` / `set_element_value`) にフォールバック可能 — トラブルシューティング目的のみ。標準は V2。
-- OCR は Windows の地域設定（形式）の言語で読みます。別の言語のアプリ（日本語の Windows で英語のアプリなど）を読むときは、サーバの `env` に `DESKTOP_TOUCH_OCR_LANG`（例 `"en-US"`）を設定します。言語を指定しない OCR の読みすべてに効きます（`mouse_click(text=…)`・`desktop_discover` の OCR・`desktop_act`・`ocrLanguage` を渡さない `screenshot`・ターミナルやスクロールの読み）。その言語の OCR パック（設定 > 時刻と言語 > 言語と地域 > 言語のオプション > 光学式文字認識）が無いとき、または値が言語タグでないときは地域設定の言語で読み、`mouse_click`・`screenshot`・`desktop_discover` の返事ごとに理由を添えます（`ocr_language_config_ignored`）。パックを足したらサーバを再起動してください。
+- OCR は Windows の地域設定（形式）の言語で読みます。別の言語のアプリ（日本語の Windows で英語のアプリなど）を読むときは、サーバの `env` に `DESKTOP_TOUCH_OCR_LANG`（例 `"en-US"`）を設定します。言語を指定しない OCR の読みすべてに効きます（`mouse_click(text=…)`・`desktop_discover` の OCR・`desktop_act`・`ocrLanguage` を渡さない `screenshot`・ターミナルやスクロールの読み）。その言語の OCR パック（設定 > 時刻と言語 > 言語と地域 > 言語のオプション > 光学式文字認識）が無いとき、または値が言語タグでないときは地域設定の言語で読み、`mouse_click`・`screenshot`・`desktop_discover`・ターミナルとスクロールの読みは、返事ごとに理由を添えます（`ocr_language_config_ignored`）。`desktop_act` の読みは添えません。パックを足したらサーバを再起動してください。
 
 ### Reactive Perception Graph
 
@@ -250,7 +250,7 @@ mouse_click(x=640, y=300, origin={x:0, y:120}, scale=0.6667, windowTitle="Chrome
 
 キャプチャそのものを渡すこともできます。`mouse_click(captureId=<capture.captureId>, x=640, y=300)` は、返事の `{"capture": …}` にある `captureId` を受け取り、そのキャプチャに保存された origin と scale で点を決めます。origin を写し間違えたり、古い値を使ったりすることがありません。クリックはキャプチャした窓に届きます。その後に窓が動いたり大きさが変わったりしていれば、点は窓の角について動き、返事の `capture.windowMoved` がずれを、`capture.windowResized` が新しい大きさを示します。その点の中身がキャプチャの後に変わっていれば（スクロールした、リストが並び替わった）、`capture.atPoint.changed` が `true` になり、撮り直しを促す警告が付きます。クリックはそのまま行います。窓が閉じた、またはそのハンドルが別の窓を指すようになったときは拒否し（`CaptureWindowGone`）、何も押しません。
 
-UI Automation が中を読めない窓（ゲーム、Flash / Ruffle の動画、canvas のアプリ）では、ラベルを文字で押せます。`mouse_click(windowTitle="Ruffle", text="Start")` は、窓をその場で OCR で読み、ラベル全体が「Start」と読めるものを押します（`Press Start to begin` は当たりません）。そう読めるラベルが無ければ何も押さず、読めたものを返事に並べます（`TextNotFound`、`context.read`）。凝った書体は `STRRT` のように読まれることがあるので、その文字で呼び直せます。そう読めるラベルが複数あれば（`TextNotUnique`）、それらと、ほかに読めたものすべてを並べるので、目当てのラベルの下や隣に何があるかで見分けられます。返事に `context.captureId` があれば、各ラベルに番号が付いています。`mouse_click(captureId=<context.captureId>, element=<番号>)` で押せます。無ければ、その文字で呼び直すか、`nth` を渡します。最初に読んで見つからなかったときは、前処理を強めてもう一度読みます。ダイアログの 9 px の OK / Cancel のような小さな文字も読めます。ただし、そこで見つかったものは押さず、番号付きで `context.near` に並べるので、`mouse_click(captureId=…, element=…)` で押してください（`desktop_discover` はこの読み直しをしません）。lease を使って押すなら、`desktop_discover(target={windowTitle:"Ruffle"}, query="Start")` がもっとゆるく OCR のラベルを探し（ラベルの一部や、OCR が取り違えやすい字も拾います）、ラベル全体が合うものを先に並べます。選んだものを `desktop_act(lease)` で押します。読むたびに文字が変わるときは、`screenshot(detail="som", windowTitle="Ruffle")` がラベルに番号を振った画像を返します。画像を見て、`mouse_click(captureId=<その captureId>, element=3)` のように番号で押します。
+UI Automation が中を読めない窓（ゲーム、Flash / Ruffle の動画、canvas のアプリ）では、ラベルを文字で押せます。`mouse_click(windowTitle="Ruffle", text="Start")` は、窓をその場で OCR で読み、ラベル全体が「Start」と読めるものを押します（`Press Start to begin` は当たりません）。そう読めるラベルが無ければ何も押さず、読めたものを返事に並べます（`TextNotFound`、`context.read`）。凝った書体は `STRRT` のように読まれることがあるので、その文字で呼び直せます。そう読めるラベルが複数あれば（`TextNotUnique`）、それらと、ほかに読めたものすべてを並べるので、目当てのラベルの下や隣に何があるかで見分けられます。返事に `context.captureId` があれば、各ラベルに番号が付いています。`mouse_click(captureId=<context.captureId>, element=<番号>)` で押せます。無ければ `nth` を渡します。最初に読んで見つからなかったときは、前処理を強めてもう一度読みます。ダイアログの 9 px の OK / Cancel のような小さな文字も読めます。ただし、そこで見つかったものは押さず、番号付きで `context.near` に並べるので、`mouse_click(captureId=…, element=…)` で押してください（`desktop_discover` はこの読み直しをしません）。lease を使って押すなら、`desktop_discover(target={windowTitle:"Ruffle"}, query="Start")` がもっとゆるく OCR のラベルを探し（ラベルの一部や、OCR が取り違えやすい字も拾います）、ラベル全体が合うものを先に並べます。選んだものを `desktop_act(lease)` で押します。読むたびに文字が変わるときは、`screenshot(detail="som", windowTitle="Ruffle")` がラベルに番号を振った画像を返します。画像を見て、`mouse_click(captureId=<その captureId>, element=3)` のように番号で押します。
 
 OCR は Windows の地域設定（形式）の言語で読みます。別の言語で読ませるには `DESKTOP_TOUCH_OCR_LANG` を設定します（「[リカバリと lease](#リカバリと-lease)」を参照）。
 
@@ -263,6 +263,7 @@ detail="image"   — PNG/WebP 画像
 detail="text"    — UIA 要素 JSON + clickAt 座標（画像なし、~100-300 tok）
 detail="meta"    — タイトル + 座標のみ（最軽量、~20 tok/窓）
                    省略時: dotByDot・region・displayId のどれかがあれば "image"、無ければ "meta"
+                   （mode:"background" と diffMode:true はどちらでも画像を返す）
 dotByDot=true    — 1:1 WebP。image_px + origin = screen_px
 region={x,y,w,h} — windowTitle と一緒なら、返事の origin からの窓内の座標（ブラウザの枠を除くときに）
                    windowTitle 無しなら、仮想スクリーンの座標
@@ -525,7 +526,7 @@ V2 は、座標ベースのクリックをエンティティベースの操作�
 1. `browser_click(selector)` — Chrome / Edge（CDP 経由、リペイントで座標がずれない）
 2. `desktop_act(lease)` — ネイティブウィンドウ・ダイアログ・視覚のみの対象（`desktop_discover` 後に使用）
 3. `click_element(name | automationId)` — `desktop_act` が `ok:false` の場合の UIA フォールバック（リスト・ツリー・グリッドの項目には使わない。その Invoke は項目を開く・実行する・編集を始める）
-4. `mouse_click(x, y)` — 最終手段（`dotByDot` スクリーンショットの `captureId`、または `origin`・`scale` が必要）
+4. `mouse_click(windowTitle, text)` — UIA が中を読めない窓で、OCR で読んだラベルを押す。`mouse_click(captureId, element)` — `screenshot(detail="som")` の番号で押す。`mouse_click(x, y)` — 最終手段（`dotByDot` スクリーンショットの `captureId`、または `origin`・`scale` が必要）
 
 ### V2 を無効にする（キルスイッチ）
 
