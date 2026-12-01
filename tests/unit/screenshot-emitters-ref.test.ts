@@ -565,7 +565,7 @@ describe("detail='ocr' — the language that read (internal #357)", () => {
     mockEnumWindowsInZOrder.mockReturnValue([notepad]);
     mockIsWindowProcessFrozen.mockReset().mockReturnValue(false);
     mockCaptureWindowBackground.mockReset().mockResolvedValue({ base64: B64, mimeType: "image/png", width: 300, height: 200 });
-    mockRunOcr.mockResolvedValueOnce([]);
+    mockRunOcr.mockResolvedValueOnce({ words: [] });
     mockOcrLanguageWarning.mockReturnValueOnce("ocr_language_fallback: no pack for 'en'");
     const result = await screenshotOcrHandler({ windowTitle: "Notes", language: "en" });
     const body = JSON.parse((result.content[0] as { text: string }).text);
@@ -577,7 +577,7 @@ describe("detail='ocr' — the language that read (internal #357)", () => {
     mockEnumWindowsInZOrder.mockReturnValue([notepad]);
     mockIsWindowProcessFrozen.mockReset().mockReturnValue(false);
     mockCaptureWindowBackground.mockReset().mockResolvedValue({ base64: B64, mimeType: "image/png", width: 300, height: 200 });
-    mockRunOcr.mockResolvedValueOnce([]);
+    mockRunOcr.mockResolvedValueOnce({ words: [] });
     mockOcrLanguageWarning.mockReturnValueOnce(null);
     const result = await screenshotOcrHandler({ windowTitle: "Notes", language: "ja" });
     const body = JSON.parse((result.content[0] as { text: string }).text);

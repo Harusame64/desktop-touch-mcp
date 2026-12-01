@@ -127,7 +127,7 @@ const exe = (text: string, lineWordCount?: number) =>
 describe("runOcr numbers the engine's lines from win-ocr.exe's word counts", () => {
   it("cuts the words into lines by their counts and drops the counts", async () => {
     exeWords = [exe("可", 2), exe("能", 2), exe("ト", 1), exe("テ", 3), exe("ィ", 3), exe("以", 3)];
-    const words = await runOcr("", "ja");
+    const { words } = await runOcr("", "ja");
     const first = words[0]!.line!;
     expect(words.map((x) => x.line! - first)).toEqual([0, 0, 1, 2, 2, 2]);
     expect(words[0]).not.toHaveProperty("lineWordCount");
@@ -136,20 +136,20 @@ describe("runOcr numbers the engine's lines from win-ocr.exe's word counts", () 
 
   it("numbers lines across reads, so two reads' words never share a line (/code-review on #1092)", async () => {
     exeWords = [exe("可", 2), exe("能", 2)];
-    const a = await runOcr("", "ja");
-    const b = await runOcr("", "ja");
+    const a = (await runOcr("", "ja")).words;
+    const b = (await runOcr("", "ja")).words;
     expect(a[0]!.line).not.toBe(b[0]!.line);
   });
 
   it("gives no word a line when a count is missing (an older win-ocr.exe)", async () => {
     exeWords = [exe("可"), exe("能")];
-    expect((await runOcr("", "ja")).map((x) => x.line)).toEqual([undefined, undefined]);
+    expect((await runOcr("", "ja")).words.map((x) => x.line)).toEqual([undefined, undefined]);
   });
 
   it("gives no word a line when the counts do not cut the list exactly", async () => {
     exeWords = [exe("可", 2), exe("能", 3), exe("ト", 3)];
-    expect((await runOcr("", "ja")).every((x) => x.line === undefined)).toBe(true);
+    expect((await runOcr("", "ja")).words.every((x) => x.line === undefined)).toBe(true);
     exeWords = [exe("可", 3), exe("能", 3)];
-    expect((await runOcr("", "ja")).every((x) => x.line === undefined)).toBe(true);
+    expect((await runOcr("", "ja")).words.every((x) => x.line === undefined)).toBe(true);
   });
 });

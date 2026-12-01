@@ -157,8 +157,15 @@ describe("OCR rects are rotated back by the engine's deskew angle", () => {
   it("runOcr gives the engine's rects as they are, with the deskew beside them", async () => {
     exeOutput.value = JSON.stringify({ language: "ja", textAngle: 1.6, imageWidth: 800, imageHeight: 600, words: [word(70, 298)] });
     const read = await runOcr(PNG, "ja");
-    expect([...read]).toEqual([word(70, 298)]);
+    expect(read.words).toEqual([word(70, 298)]);
     expect(read.deskew).toEqual(at(1.6));
+  });
+
+  it("the deskew is a field beside the words, so a copy of the words cannot drop it (internal #444)", async () => {
+    exeOutput.value = JSON.stringify({ language: "ja", textAngle: 1.6, imageWidth: 800, imageHeight: 600, words: [word(70, 298)] });
+    const read = await runOcr(PNG, "ja");
+    expect(Array.isArray(read)).toBe(false);
+    expect(Object.keys(read).sort()).toEqual(["deskew", "words"]);
   });
 
   it("an image size that is not a positive number gives no deskew (/code-review on #1079)", async () => {
@@ -170,7 +177,7 @@ describe("OCR rects are rotated back by the engine's deskew angle", () => {
 
   it("Japanese text split across pipe chunks comes back whole (/code-review on #1085)", async () => {
     exeOutput.value = JSON.stringify({ language: "ja", words: [{ text: "ファイル 保存", bbox: { x: 1, y: 2, width: 3, height: 4 } }] });
-    expect((await runOcr(PNG, "ja"))[0]!.text).toBe("ファイル 保存");
+    expect((await runOcr(PNG, "ja")).words[0]!.text).toBe("ファイル 保存");
   });
 
   it("an older win-ocr.exe that sends no angle, a null one, or -0 gives no deskew", async () => {
@@ -178,7 +185,7 @@ describe("OCR rects are rotated back by the engine's deskew angle", () => {
       // JSON.stringify writes -0 as 0; win-ocr.exe writes the literal -0 (win2), so it goes in as text.
       exeOutput.value = JSON.stringify({ language: "ja", ...extra, words: [word(70, 298)] }).replace('"textAngle":0', '"textAngle":-0');
       const read = await runOcr(PNG, "ja");
-      expect([...read]).toEqual([word(70, 298)]);
+      expect(read.words).toEqual([word(70, 298)]);
       expect(read.deskew).toBeUndefined();
     }
   });
