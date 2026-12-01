@@ -24,7 +24,9 @@ describe("mergeNearbyWords merges within the engine's lines", () => {
   it("does not join a character of one row to the other's when another column bridges them", () => {
     const texts = mergeNearbyWords(chained).map((m) => m.text);
     expect(texts).toContain("可能");
-    expect(texts).toContain("テ以");
+    // テ·以 (8 px apart in this cut-down fixture) is past the CJK cap of internal #452; the lower row's own control:
+    const lower = mergeNearbyWords([...chained, w("下", 450, 286, 11, 11, 4)]).map((m) => m.text);
+    expect(lower).toContain("以下");
     expect(texts.some((t) => /[可能っ]/.test(t) && /[テ以]/.test(t))).toBe(false);
   });
 
@@ -61,9 +63,10 @@ describe("mergeNearbyWords merges within the engine's lines", () => {
   });
 
   it("groups the words that have an engine line by it, even when another word has none", () => {
-    const ws = [...chained, w("孤", 600, 400, 14, 14)];
+    const ws = [...chained, w("下", 450, 286, 11, 11, 4), w("孤", 600, 400, 14, 14)];
     const texts = mergeNearbyWords(ws).map((m) => m.text);
-    expect(texts).toContain("テ以");
+    expect(texts).toContain("可能");
+    expect(texts).toContain("以下");
     expect(texts).toContain("孤");
     expect(texts.some((t) => /[可能っ]/.test(t) && /[テ以]/.test(t))).toBe(false);
   });
