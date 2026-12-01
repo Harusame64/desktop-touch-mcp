@@ -103,7 +103,8 @@ vi.mock(import("../../src/engine/native-engine.js"), async (importOriginal) => {
 });
 vi.mock(import("../../src/engine/ocr-bridge.js"), async (importOriginal) => {
   const actual = await importOriginal();
-  return { ...actual, runSomPipeline: mockSom, detectOcrLanguage: () => "ja" };
+  // The real language rule: ocrLanguageWarning reads the real one, so the two must agree on any machine's locale.
+  return { ...actual, runSomPipeline: mockSom };
 });
 
 import { mouseClickHandler } from "../../src/tools/mouse.js";

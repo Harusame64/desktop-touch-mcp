@@ -49,7 +49,7 @@ Lease ライフサイクル:
 - `desktop_discover` のレスポンスに `softExpiresAtMs` (TTL の約 60%) が含まれます。これを過ぎたら lease 自体は valid でも proactive に `desktop_discover` を再実行することを推奨。`lease.expiresAtMs` だけが本当の correctness 境界です。
 - TTL は `view` モード (`action`/`explore`/`debug`)、entity 数、レスポンスサイズに応じて伸縮 (上限 60 秒)。
 - `DESKTOP_TOUCH_DISABLE_FUKUWARAI_V2=1` で V1 ツール (`get_windows` / `get_ui_elements` / `set_element_value`) にフォールバック可能 — トラブルシューティング目的のみ。標準は V2。
-- OCR は Windows の地域設定（形式）の言語で読みます。別の言語のアプリ（日本語の Windows で英語のアプリなど）を読むときは、サーバの `env` に `DESKTOP_TOUCH_OCR_LANG`（例 `"en-US"`）を設定します。`mouse_click(text=…)`・`desktop_discover` の OCR・`ocrLanguage` を渡さない `screenshot` に効きます。その言語の OCR パック（設定 > 時刻と言語 > 言語と地域 > 言語のオプション > 光学式文字認識）が無いとき、または値が言語タグでないときは地域設定の言語で読み、OCR の返事ごとに理由を添えます（`ocr_language_config_ignored`）。パックを足したらサーバを再起動してください。
+- OCR は Windows の地域設定（形式）の言語で読みます。別の言語のアプリ（日本語の Windows で英語のアプリなど）を読むときは、サーバの `env` に `DESKTOP_TOUCH_OCR_LANG`（例 `"en-US"`）を設定します。`mouse_click(text=…)`・`desktop_discover` の OCR・`ocrLanguage` を渡さない `screenshot` に効きます。その言語の OCR パック（設定 > 時刻と言語 > 言語と地域 > 言語のオプション > 光学式文字認識）が無いとき、または値が言語タグでないときは地域設定の言語で読み、`mouse_click`・`screenshot`・`desktop_discover` の返事ごとに理由を添えます（`ocr_language_config_ignored`）。パックを足したらサーバを再起動してください。
 
 ### Reactive Perception Graph
 

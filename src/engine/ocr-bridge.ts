@@ -317,7 +317,7 @@ function mergeLines(lines: OcrWord[][], gapThreshold: number): OcrWord[] {
  * The OCR language: DESKTOP_TOUCH_OCR_LANG when set (and Windows has an OCR pack for it), otherwise the locale's
  * via Intl.DateTimeFormat().resolvedOptions().locale (on Windows, the regional-format locale).
  *
- * Returns the BCP-47 primary tag verbatim (e.g. "ja", "en", "zh") so
+ * Returns DESKTOP_TOUCH_OCR_LANG as language-script-region (e.g. "en-US"), or the locale's primary tag (e.g. "ja") so
  * win-ocr.exe / Windows.Media.Ocr can resolve it against whichever language
  * packs the OS actually has installed. Falls back to "en" only when the locale
  * is empty (extremely rare; happens with stripped-down container images).
@@ -344,7 +344,10 @@ function configuredOcrLanguage(): string | undefined {
   const raw = process.env[OCR_LANGUAGE_ENV]?.trim();
   if (!raw) return undefined;
   try {
-    return Intl.getCanonicalLocales(raw)[0];
+    // Language, script and region only: extensions and variants ("-u-…", "en-US-posix") are not engine names, and
+    // Windows' Language may refuse them (/code-review on #1106).
+    const l = new Intl.Locale(Intl.getCanonicalLocales(raw)[0]!);
+    return [l.language, l.script, l.region].filter((p) => p !== undefined).join("-");
   } catch {
     return undefined;
   }
@@ -523,21 +526,33 @@ export function ocrLanguageUsed(requested: string): string | undefined {
   return ocrEngineLanguage.get(requested.toLowerCase());
 }
 
+/** Macrolanguages Windows names by an individual language: Norwegian 'no' is served by the 'nb' engine. */
+const OCR_LANGUAGE_ALIASES: Record<string, string> = { no: "nb" };
+
+/**
+ * The same language and script, regions aside, with the script each tag implies (`zh-TW` is Hant, `zh-Hans-CN` Hans;
+ * `sr` is Cyrl): another region of the same language and script reads it, another script does not (/code-review on
+ * #1106). A tag the runtime cannot parse compares by its primary subtag.
+ */
+function sameLanguageAndScript(requested: string, used: string): boolean {
+  const key = (tag: string): string => {
+    try {
+      const m = new Intl.Locale(tag).maximize();
+      return `${OCR_LANGUAGE_ALIASES[m.language] ?? m.language}-${m.script ?? ""}`;
+    } catch {
+      const p = tag.toLowerCase().split("-")[0]!;
+      return `${OCR_LANGUAGE_ALIASES[p] ?? p}-`;
+    }
+  };
+  return key(requested) === key(used);
+}
+
 /**
  * The same language when one tag extends the other ('en' and 'en-US', 'zh' and 'zh-Hans-CN'). Script subtags
  * are set aside first, since Windows names its engines with them and callers mostly do not: 'zh-CN' read by
  * 'zh-Hans-CN' is the same (agy on #961). A region the engine does not cover is not ('zh-TW' read by
  * 'zh-Hans-CN'): that text is misread (gate 2 on #961).
  */
-/** The same primary language and, when both name one, the same script; regions aside. */
-function sameLanguageAndScript(requested: string, used: string): boolean {
-  const parts = (tag: string) => tag.toLowerCase().split("-");
-  const script = (tag: string) => parts(tag).find((p, i) => i > 0 && /^[a-z]{4}$/.test(p));
-  if (parts(requested)[0] !== parts(used)[0]) return false;
-  const rs = script(requested), us = script(used);
-  return rs === undefined || us === undefined || rs === us;
-}
-
 function sameOcrLanguage(requested: string, used: string): boolean {
   const isScript = (part: string, i: number): boolean => i > 0 && /^[a-z]{4}$/.test(part);
   const scriptOf = (tag: string): string | undefined => tag.toLowerCase().split("-").find(isScript);

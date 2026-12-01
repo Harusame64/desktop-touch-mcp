@@ -93,7 +93,9 @@ describe("the OCR language from DESKTOP_TOUCH_OCR_LANG (internal #460)", () => {
 
   it("a missing pack: the first read says ocr_language_fallback, every later one the notice", async () => {
     process.env[OCR_LANGUAGE_ENV] = "ko-KR";
-    exeOutput.value = '{"language":"ja","words":[]}';
+    // Read with another language's engine, then (asked for the locale's) with the locale's own: not tied to this
+    // machine's locale (/code-review on #1106).
+    exeOutput.queue = ['{"language":"ja","words":[]}', `{"language":"${localePrimary}","words":[]}`];
     await runOcr(PNG, "ko-KR");
     expect(ocrLanguageWarning("ko-KR")).toMatch(/^ocr_language_fallback/);
     await runOcr(PNG, detectOcrLanguage());
@@ -104,6 +106,27 @@ describe("the OCR language from DESKTOP_TOUCH_OCR_LANG (internal #460)", () => {
     process.env[OCR_LANGUAGE_ENV] = "en-US-US";
     expect(detectOcrLanguage()).toBe(localePrimary);
     expect(ocrLanguageConfigNotice()).toMatch(/'en-US-US' is not a language tag/);
+  });
+
+  it("an implied script counts too: zh-TW (Hant) read by zh-Hans-CN is dropped (/code-review on #1106)", async () => {
+    process.env[OCR_LANGUAGE_ENV] = "zh-TW";
+    exeOutput.value = '{"language":"zh-Hans-CN","words":[]}';
+    await runOcr(PNG, detectOcrLanguage());
+    expect(detectOcrLanguage()).toBe(localePrimary);
+  });
+
+  it("Norwegian 'no' read by Windows' 'nb' engine is kept", async () => {
+    process.env[OCR_LANGUAGE_ENV] = "no-NO";
+    exeOutput.value = '{"language":"nb-NO","words":[]}';
+    await runOcr(PNG, detectOcrLanguage());
+    expect(detectOcrLanguage()).toBe("no-NO");
+  });
+
+  it("extensions and variants are left out of the tag win-ocr is given", () => {
+    process.env[OCR_LANGUAGE_ENV] = "en-US-posix";
+    expect(detectOcrLanguage()).toBe("en-US");
+    process.env[OCR_LANGUAGE_ENV] = "ja-JP-u-ca-japanese";
+    expect(detectOcrLanguage()).toBe("ja-JP");
   });
 
   it("read by an engine of another script: dropped (zh-Hant by zh-Hans-CN)", async () => {
