@@ -1,0 +1,55 @@
+<!doctype html>
+<!--
+  OCR golden fixture page (tests/integration/ocr-golden.test.ts). Every word on it is written here: no account, no
+  mail, nothing of the user's. Open it in a browser with a throwaway profile (see README.md) and capture the window.
+  The shapes are the ones the OCR work met in 2026-11/12: a mail-like toolbar and folder list, Latin words and digits
+  inside Japanese, a menu bar with access keys on one line, small dialog buttons, and two labels that read the same.
+-->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>desktop-touch OCR golden</title>
+<style>
+  html, body { margin: 0; background: #fff; color: #1b1b1b; font-family: "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif; font-size: 13px; }
+  .menubar { display: flex; gap: 18px; padding: 4px 8px; border-bottom: 1px solid #ddd; background: #f6f6f6; }
+  .toolbar { display: flex; gap: 14px; padding: 8px; border-bottom: 1px solid #ddd; }
+  .toolbar span { padding: 4px 8px; border: 1px solid #ccc; border-radius: 3px; background: #fafafa; }
+  .main { display: flex; }
+  .folders { width: 180px; padding: 8px; border-right: 1px solid #ddd; line-height: 2; }
+  .list { flex: 1; padding: 8px; line-height: 1.9; }
+  .row { display: flex; gap: 24px; }
+  .row b { width: 120px; font-weight: 600; }
+  .dialog { margin: 12px 8px; padding: 10px; border: 1px solid #999; width: 320px; }
+  .buttons { display: flex; gap: 10px; justify-content: flex-end; margin-top: 8px; }
+  .buttons span { font-size: 9px; padding: 2px 10px; border: 1px solid #888; }
+  .devices { display: flex; gap: 60px; margin: 12px 8px; }
+  .devices div { text-align: center; line-height: 2; }
+  .devices span { border: 1px solid #888; padding: 2px 12px; }
+</style>
+</head>
+<body>
+  <div class="menubar"><span>ファイル(F)</span><span>編集(E)</span><span>表示(V)</span><span>ツール(T)</span><span>ヘルプ(H)</span></div>
+  <div class="toolbar">
+    <span>新規作成</span><span>返信</span><span>全員に返信</span><span>転送</span><span>削除</span><span>アーカイブ</span><span>検索</span>
+  </div>
+  <div class="main">
+    <div class="folders">
+      <div>受信トレイ (3)</div><div>Inbox</div><div>送信済みアイテム</div><div>下書き</div><div>迷惑メール</div><div>ゴミ箱</div>
+    </div>
+    <div class="list">
+      <div class="row"><b>サンプル太郎</b><span>会議の資料について</span><span>10:24</span></div>
+      <div class="row"><b>Example Team</b><span>Weekly report 12/01</span><span>09:58</span></div>
+      <div class="row"><b>テスト花子</b><span>Re: 見積もり No.2026-118</span><span>昨日</span></div>
+      <div class="row"><b>お知らせ</b><span>設定の変更が保存されました</span><span>11/30</span></div>
+    </div>
+  </div>
+  <div class="dialog">
+    <div>変更を保存しますか?</div>
+    <div class="buttons"><span>OK</span><span>Cancel</span></div>
+  </div>
+  <div class="devices">
+    <div><div>Printer</div><span>OK</span></div>
+    <div><div>Scanner</div><span>OK</span></div>
+  </div>
+</body>
+</html>
