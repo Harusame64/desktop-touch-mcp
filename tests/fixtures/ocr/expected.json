@@ -1,6 +1,6 @@
 {
   "description": "OCR quality baseline on tests/fixtures/ocr/source.html (a page this repo writes).",
-  "generatedAt": "2026-12-01T06:08:09.627Z",
+  "generatedAt": "2026-12-01T06:12:56.637Z",
   "known_correct": [
     "新規作成",
     "返信",
