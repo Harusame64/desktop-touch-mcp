@@ -22,11 +22,12 @@ OCR 品質の回帰を数えるための golden fixture。`tests/integration/ocr
    ```powershell
    $p = Join-Path $env:TEMP "dt-ocr-golden-profile"
    & "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" `
-     --user-data-dir=$p --no-first-run --app="file:///$((Resolve-Path tests/fixtures/ocr/source.html) -replace '\\','/')" `
+     --guest --user-data-dir=$p --no-first-run --app="file:///$((Resolve-Path tests/fixtures/ocr/source.html) -replace '\\','/')" `
      --window-size=900,640
    ```
 
-   窓のタイトルは `desktop-touch OCR golden`。
+   窓のタイトルは `desktop-touch OCR golden`（ゲストなので ` - [ゲスト]` が付く）。**`--guest` は外さない**: 使い捨ての
+   `--user-data-dir` だけだと、Edge が Windows の Microsoft アカウントで自動サインインして同期を始めた台がある（win2, 2026-11-12）。
 
 2. 撮る:
 
@@ -34,7 +35,9 @@ OCR 品質の回帰を数えるための golden fixture。`tests/integration/ocr
    UPDATE_FIXTURES=1 RUN_OCR_GOLDEN=1 npx vitest run --project integration
    ```
 
-   `page.png` と `expected.json` が書かれる（`known_correct` は既存の値、無ければ試験の `PAGE_WORDS`）。
+   `page.png` と `expected.json` が書かれる。読み方は SoM の道と同じ（native の前処理で ×2、語の結合）。
+   `known_correct` はそのとき読めたページの語（以後ひとつも落ちてはいけない）、`unread` はまだ読めない語（記録だけ）。
+   品質の検査は、PNG が出来たあとに `RUN_OCR_GOLDEN=1` だけでもう一度走らせる（撮る回は PNG が無い状態で読み込まれるので飛ばされる）。
 
 3. 窓を閉じ、`$p` のフォルダを消す。
 
