@@ -3330,10 +3330,20 @@ export function contentElementCount(result: Pick<UiElementsResult, "elementCount
 
 /**
  * screenshot's `hints.uiaSparse`: fewer than 5 elements, or nothing but the system title bar (a canvas app such as
- * Ruffle reads as its caption alone, #1086).
+ * Ruffle reads as its caption alone, #1086), or the title bar and one blank surface: a single element besides it with
+ * no name and no pattern, so nothing inside it is readable (internal #449, win2's reads: a WinForms PictureBox canvas
+ * at any size, a child HWND that paints its own text, a WPF window holding one Image). A Pane with a button or a field
+ * under it reads as more than one element and is not sparse.
  */
 export function uiaReadIsSparse(result: Pick<UiElementsResult, "elementCount" | "elements">): boolean {
-  return result.elementCount < UIA_BLIND_MIN_ELEMENTS || contentElementCount(result) === 0;
+  if (result.elementCount < UIA_BLIND_MIN_ELEMENTS) return true;
+  const chrome = titleBarChrome(result.elements);
+  // The count, as contentElementCount, says how many there are; the list says what the one is.
+  const contentCount = result.elementCount - chrome.size;
+  if (contentCount === 0) return true;
+  if (contentCount !== 1) return false;
+  const content = result.elements.filter((el) => !chrome.has(el));
+  return content.length === 1 && content[0]!.name.trim() === "" && content[0]!.patterns.length === 0;
 }
 
 /**

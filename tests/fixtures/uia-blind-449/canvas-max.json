@@ -1,0 +1,167 @@
+{
+ "windowTitle": "QVBench canvas",
+ "windowClassName": "WindowsForms10.Window.8.app.0.69f8da_r13_ad1",
+ "windowHwnd": "47778854",
+ "windowRect": {
+  "x": -8,
+  "y": -8,
+  "width": 1936,
+  "height": 1048
+ },
+ "elementCount": 7,
+ "elements": [
+  {
+   "name": "",
+   "controlType": "Pane",
+   "automationId": "1312650",
+   "className": "WindowsForms10.Window.8.app.0.69f8da_r13_ad1",
+   "isEnabled": true,
+   "boundingRect": {
+    "x": 0,
+    "y": 23,
+    "width": 1920,
+    "height": 1009
+   },
+   "patterns": [],
+   "depth": 1,
+   "nativeWindowHandle": "1312650",
+   "nativeWindowHandleRead": "value",
+   "runtimeId": "42.1312650",
+   "path": "/Pane[0]",
+   "hostWindowHandle": "1312650",
+   "hostWindowClass": "WindowsForms10.Window.8.app.0.69f8da_r13_ad1"
+  },
+  {
+   "name": "",
+   "controlType": "TitleBar",
+   "automationId": "TitleBar",
+   "className": "",
+   "isEnabled": true,
+   "boundingRect": {
+    "x": 16,
+    "y": -5,
+    "width": 1904,
+    "height": 28
+   },
+   "patterns": [
+    "Value"
+   ],
+   "depth": 1,
+   "nativeWindowHandleRead": "zero",
+   "runtimeId": "42.47778854.3.-2147483647.47778854.-2.0",
+   "path": "/TitleBar[1]",
+   "hostWindowHandle": "47778854",
+   "hostWindowClass": "WindowsForms10.Window.8.app.0.69f8da_r13_ad1"
+  },
+  {
+   "name": "システム",
+   "controlType": "MenuBar",
+   "automationId": "SystemMenuBar",
+   "className": "",
+   "isEnabled": true,
+   "boundingRect": {
+    "x": 0,
+    "y": 0,
+    "width": 22,
+    "height": 22
+   },
+   "patterns": [],
+   "depth": 2,
+   "nativeWindowHandleRead": "zero",
+   "runtimeId": "42.47778854.3.-2147483646.285112.172296659.0",
+   "path": "/TitleBar[1]/MenuBar[0]",
+   "hostWindowHandle": "47778854",
+   "hostWindowClass": "WindowsForms10.Window.8.app.0.69f8da_r13_ad1"
+  },
+  {
+   "name": "最小化",
+   "controlType": "Button",
+   "automationId": "Minimize-Restore",
+   "className": "",
+   "isEnabled": true,
+   "boundingRect": {
+    "x": 1779,
+    "y": 0,
+    "width": 47,
+    "height": 22
+   },
+   "patterns": [
+    "Invoke"
+   ],
+   "depth": 2,
+   "nativeWindowHandleRead": "zero",
+   "runtimeId": "42.47778854.3.-2147483647.47778854.-2.2",
+   "path": "/TitleBar[1]/Button[1]",
+   "hostWindowHandle": "47778854",
+   "hostWindowClass": "WindowsForms10.Window.8.app.0.69f8da_r13_ad1"
+  },
+  {
+   "name": "元のサイズに戻す",
+   "controlType": "Button",
+   "automationId": "Maximize-Restore",
+   "className": "",
+   "isEnabled": true,
+   "boundingRect": {
+    "x": 1826,
+    "y": 0,
+    "width": 46,
+    "height": 22
+   },
+   "patterns": [
+    "Invoke"
+   ],
+   "depth": 2,
+   "nativeWindowHandleRead": "zero",
+   "runtimeId": "42.47778854.3.-2147483647.47778854.-2.3",
+   "path": "/TitleBar[1]/Button[2]",
+   "hostWindowHandle": "47778854",
+   "hostWindowClass": "WindowsForms10.Window.8.app.0.69f8da_r13_ad1"
+  },
+  {
+   "name": "閉じる",
+   "controlType": "Button",
+   "automationId": "Close",
+   "className": "",
+   "isEnabled": true,
+   "boundingRect": {
+    "x": 1872,
+    "y": 0,
+    "width": 48,
+    "height": 22
+   },
+   "patterns": [
+    "Invoke"
+   ],
+   "depth": 2,
+   "nativeWindowHandleRead": "zero",
+   "runtimeId": "42.47778854.3.-2147483647.47778854.-2.5",
+   "path": "/TitleBar[1]/Button[3]",
+   "hostWindowHandle": "47778854",
+   "hostWindowClass": "WindowsForms10.Window.8.app.0.69f8da_r13_ad1"
+  },
+  {
+   "name": "システム",
+   "controlType": "MenuItem",
+   "automationId": "",
+   "className": "",
+   "isEnabled": true,
+   "boundingRect": {
+    "x": 0,
+    "y": 0,
+    "width": 22,
+    "height": 22
+   },
+   "patterns": [
+    "Invoke",
+    "ExpandCollapse"
+   ],
+   "depth": 3,
+   "nativeWindowHandleRead": "zero",
+   "runtimeId": "42.47778854.3.-2147483646.285112.172296659.1",
+   "path": "/TitleBar[1]/MenuBar[0]/MenuItem[0]",
+   "hostWindowHandle": "47778854",
+   "hostWindowClass": "WindowsForms10.Window.8.app.0.69f8da_r13_ad1"
+  }
+ ],
+ "via": "native"
+}

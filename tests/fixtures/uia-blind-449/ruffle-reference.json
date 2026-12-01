@@ -1,0 +1,146 @@
+{
+ "windowTitle": "Ruffle - game2.swf",
+ "windowClassName": "Window Class",
+ "windowHwnd": "3016584",
+ "windowRect": {
+  "x": 52,
+  "y": 52,
+  "width": 816,
+  "height": 663
+ },
+ "elementCount": 6,
+ "elements": [
+  {
+   "name": "",
+   "controlType": "TitleBar",
+   "automationId": "TitleBar",
+   "className": "",
+   "isEnabled": true,
+   "boundingRect": {
+    "x": 76,
+    "y": 55,
+    "width": 784,
+    "height": 28
+   },
+   "patterns": [
+    "Value"
+   ],
+   "depth": 1,
+   "nativeWindowHandleRead": "zero",
+   "runtimeId": "42.3016584.3.-2147483647.3016584.-2.0",
+   "path": "/TitleBar[0]",
+   "hostWindowHandle": "3016584",
+   "hostWindowClass": "Window Class"
+  },
+  {
+   "name": "システム",
+   "controlType": "MenuBar",
+   "automationId": "SystemMenuBar",
+   "className": "",
+   "isEnabled": true,
+   "boundingRect": {
+    "x": 60,
+    "y": 60,
+    "width": 22,
+    "height": 22
+   },
+   "patterns": [],
+   "depth": 2,
+   "nativeWindowHandleRead": "zero",
+   "runtimeId": "42.3016584.3.-2147483646.168084.980684437.0",
+   "path": "/TitleBar[0]/MenuBar[0]",
+   "hostWindowHandle": "3016584",
+   "hostWindowClass": "Window Class"
+  },
+  {
+   "name": "最小化",
+   "controlType": "Button",
+   "automationId": "Minimize-Restore",
+   "className": "",
+   "isEnabled": true,
+   "boundingRect": {
+    "x": 721,
+    "y": 53,
+    "width": 47,
+    "height": 30
+   },
+   "patterns": [
+    "Invoke"
+   ],
+   "depth": 2,
+   "nativeWindowHandleRead": "zero",
+   "runtimeId": "42.3016584.3.-2147483647.3016584.-2.2",
+   "path": "/TitleBar[0]/Button[1]",
+   "hostWindowHandle": "3016584",
+   "hostWindowClass": "Window Class"
+  },
+  {
+   "name": "最大化",
+   "controlType": "Button",
+   "automationId": "Maximize-Restore",
+   "className": "",
+   "isEnabled": true,
+   "boundingRect": {
+    "x": 768,
+    "y": 53,
+    "width": 46,
+    "height": 30
+   },
+   "patterns": [
+    "Invoke"
+   ],
+   "depth": 2,
+   "nativeWindowHandleRead": "zero",
+   "runtimeId": "42.3016584.3.-2147483647.3016584.-2.3",
+   "path": "/TitleBar[0]/Button[2]",
+   "hostWindowHandle": "3016584",
+   "hostWindowClass": "Window Class"
+  },
+  {
+   "name": "閉じる",
+   "controlType": "Button",
+   "automationId": "Close",
+   "className": "",
+   "isEnabled": true,
+   "boundingRect": {
+    "x": 814,
+    "y": 53,
+    "width": 47,
+    "height": 30
+   },
+   "patterns": [
+    "Invoke"
+   ],
+   "depth": 2,
+   "nativeWindowHandleRead": "zero",
+   "runtimeId": "42.3016584.3.-2147483647.3016584.-2.5",
+   "path": "/TitleBar[0]/Button[3]",
+   "hostWindowHandle": "3016584",
+   "hostWindowClass": "Window Class"
+  },
+  {
+   "name": "システム",
+   "controlType": "MenuItem",
+   "automationId": "",
+   "className": "",
+   "isEnabled": true,
+   "boundingRect": {
+    "x": 60,
+    "y": 60,
+    "width": 22,
+    "height": 22
+   },
+   "patterns": [
+    "Invoke",
+    "ExpandCollapse"
+   ],
+   "depth": 3,
+   "nativeWindowHandleRead": "zero",
+   "runtimeId": "42.3016584.3.-2147483646.168084.980684437.1",
+   "path": "/TitleBar[0]/MenuBar[0]/MenuItem[0]",
+   "hostWindowHandle": "3016584",
+   "hostWindowClass": "Window Class"
+  }
+ ],
+ "via": "native"
+}
