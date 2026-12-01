@@ -453,6 +453,15 @@ describe("a text the first read misses is read once more with the aggressive pre
     expect(r.context.near[0].text).toBe("X");
   });
 
+  it("caps the list at 50 when the second read adds more than 50 matches (codex on #1104)", async () => {
+    const oks = Array.from({ length: 60 }, (_, i) => el("OK", 20 + (i % 10) * 55, 300 + Math.floor(i / 10) * 16, 0.5));
+    mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
+      ? som(oks)
+      : som(Array.from({ length: 100 }, (_, i) => el(`item ${i}`, 20 + (i % 10) * 55, 20 + Math.floor(i / 10) * 25, 0.8)))));
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" }));
+    expect(r.context.read.length).toBeLessThanOrEqual(50);
+  });
+
   it("caps the list at 50 even when the second read adds more (/code-review on #1104)", async () => {
     const noise = Array.from({ length: 70 }, (_, i) => el(`x${i}`, 20 + (i % 10) * 55, 20 + Math.floor(i / 10) * 25, 0.3));
     mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"

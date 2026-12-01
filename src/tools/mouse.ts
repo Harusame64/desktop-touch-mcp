@@ -772,8 +772,8 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
         const named = new Set(found.near.map((c) => c.element));
         const addedAll = found.read.filter(isAdded);
         const added = [...addedAll.filter((c) => named.has(c.element)), ...addedAll.filter((c) => !named.has(c.element))]
-          .slice(0, Math.max(Math.floor(TEXT_LIST_CAP / 5), addedAll.filter((c) => named.has(c.element)).length));
-        const rest = found.read.filter((c) => !isAdded(c)).slice(0, TEXT_LIST_CAP - added.length);
+          .slice(0, Math.min(TEXT_LIST_CAP, Math.max(Math.floor(TEXT_LIST_CAP / 5), addedAll.filter((c) => named.has(c.element)).length)));
+        const rest = found.read.filter((c) => !isAdded(c)).slice(0, Math.max(0, TEXT_LIST_CAP - added.length));
         const keep = new Set([...rest, ...added]);
         return { list: found.read.filter((c) => keep.has(c)).map(brief), cut: `${found.read.length - keep.size} more not listed` };
       })()
