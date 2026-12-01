@@ -723,7 +723,9 @@ export function snapToDictionary(
 
 /**
  * Returns true when the word text shows patterns strongly associated with
- * OCR glyph-confusion errors observed on Outlook PWA and similar sparse-UIA targets.
+ * OCR glyph-confusion errors observed on Outlook PWA and similar sparse-UIA targets:
+ * CJK mixed with ASCII letters or digits, CJK brackets mixed with them, circled digits.
+ * Pure ASCII is never flagged (internal #454: the lookalike count l/I/1, O/0, S/5 was removed).
  */
 export function hasGlyphConfusion(t: string): boolean {
   if (/[぀-ヿ一-鿿　-〿]/.test(t) && /[A-Za-z0-9]/.test(t)) return true;

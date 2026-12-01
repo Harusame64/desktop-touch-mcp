@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { calibrateOcrConfidence, hasGlyphConfusion } from "../../src/engine/ocr-bridge.js";
+import { calibrateOcrConfidence, hasGlyphConfusion, ocrWordsToActionable } from "../../src/engine/ocr-bridge.js";
 import type { OcrWord } from "../../src/engine/ocr-bridge.js";
 
 function word(text: string, height = 14): OcrWord {
@@ -39,10 +39,6 @@ describe("hasGlyphConfusion", () => {
     expect(hasGlyphConfusion("Send")).toBe(false);
   });
 
-  it("all-alpha ASCII with l/I confusion but no digit → false (hasNumLetter guard)", () => {
-    // "SllJPPORT": [lI1|]→"l","l"=2 but hasNumLetter=false (no digit) → false
-    expect(hasGlyphConfusion("SllJPPORT")).toBe(false);
-  });
 });
 
 // ── calibrateOcrConfidence ───────────────────────────────────────────────────
@@ -80,12 +76,10 @@ describe("calibrateOcrConfidence", () => {
     expect(small).toBeLessThan(big);
   });
 
-  it("suggest fires at confidence < 0.55", () => {
-    // Test indirectly: glyph confusion lowers to ~0.49 → suggest expected
-    // We can't easily test the suggest field here since calibrateOcrConfidence returns a number.
-    // Just verify the score boundary.
-    const confused = calibrateOcrConfidence(word("こ一AMPLE", 14));
-    expect(confused).toBeLessThan(0.55);
+  it("the dotByDot suggestion: on a confused read, not on a product name (internal #454)", () => {
+    const [confused, product] = ocrWordsToActionable([word("こ一AMPLE", 14), { ...word("RM5R-G60S", 14), bbox: { x: 0, y: 40, width: 60, height: 14 } }], { x: 0, y: 0 });
+    expect(confused!.suggest).toMatch(/dotByDot/);
+    expect(product!.suggest).toBeUndefined();
   });
 
   it("a line's word density does not lower a word (internal #442)", () => {
