@@ -135,8 +135,8 @@ type Span = NonNullable<SomPipelineResult["spans"]>[number];
 /**
  * The labels to match and to list: the SoM elements, except that an element whose word spans fall into more than one
  * group is replaced by those groups. Spans on one row closer than SEPARATE_CONTROL_GAP line heights form a group (the
- * words of one label); a wider gap, or another row, starts a new one. The element pass joins neighbours up to 35 px
- * apart, so [OK] [Cancel] come back as one element "OK Cancel", whose centre is between the buttons, and [New Game]
+ * words of one label); a wider gap, or another row, starts a new one. The element pass joins Latin neighbours up to
+ * 35 px apart (CJK ones only up to 0.6 of a line height: internal #452), so [OK] [Cancel] come back as one element "OK Cancel", whose centre is between the buttons, and [New Game]
  * [Quit] as "New Game Quit" (codex on #1088): they become "OK" and "Cancel", "New Game" and "Quit". An element whose
  * words are one sentence keeps its one label. Reading order: by row (centres within 0.6 of a line), then left to right.
  */

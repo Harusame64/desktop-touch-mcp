@@ -77,7 +77,6 @@ describe("the OCR roads merge within the engine's lines", () => {
     const { words: read } = await recognizeWindowByHwnd(1n, { ...rect }, "ja");
     const texts = read.map((x) => x.text);
     expect(texts).toContain("可能");
-    expect(texts).toContain("テ以");
     expect(texts.some(crossesRows)).toBe(false);
   });
 
@@ -86,6 +85,7 @@ describe("the OCR roads merge within the engine's lines", () => {
     const r = await runSomPipeline("Settings", 1n, "ja");
     expect(r.elements.map((e) => e.text).some(crossesRows)).toBe(false);
     expect((r.spans ?? []).map((s) => s.text).some(crossesRows)).toBe(false);
-    expect(r.elements.map((e) => e.text)).toContain("テ以");
+    // テ and 以 are 8 px apart in the cut-down fixture (the glyphs between them are dropped), past the CJK cap (#452).
+    expect(r.elements.map((e) => e.text)).toContain("可能");
   });
 });

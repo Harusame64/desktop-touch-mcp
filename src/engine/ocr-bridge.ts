@@ -138,7 +138,8 @@ async function runOcrExe(pngBytes: Buffer, language: string, timeoutMs: number):
  *  1. Group words into lines: by the engine's line (`OcrWord.line`), words without one by vertical midpoint
  *     proximity; lines top to bottom, lines on one row left to right.
  *  2. Within each line, left to right (the order of the output: lines top to bottom, words left to right).
- *  3. Merge consecutive words whose horizontal gap ≤ max(gapThreshold, avgH×0.5).
+ *  3. Merge consecutive words whose horizontal gap ≤ max(gapThreshold, avgH×0.5); between two CJK words, at most
+ *     0.6 × the taller one's height (`CJK_JOIN_GAP_RATIO`, internal #452).
  *
  * gapThreshold (default 12px) is a minimum baseline but the threshold scales
  * with glyph height to stay correct across DPI settings.
@@ -232,6 +233,23 @@ function rowsTopToBottom(lines: OcrWord[][]): OcrWord[][][] {
   return rows.map((row) => row.sort((a, b) => a.left - b.left).map((l) => l.ws));
 }
 
+/**
+ * Japanese text sets no space between words, so a gap between two CJK glyphs is never a word space: inside a label or
+ * a sentence it is 0–5 px, between two menu items 12–20 px on one engine line (internal #452, win2's reads at 96 dpi:
+ * WinForms ファイル(F)·編集(E) 20 px, Ruffle ファイル·表示 12 px, 表示·操作 13 px; inside スタート 3.5 px, 、·修 5 px; word
+ * heights 11–13.5 px). Between CJK words the merge therefore takes at most this share of the taller word's height
+ * (13 px text: 7.8 px), whatever the caller's floor. Latin gaps keep the floor: "Option 2" in a bitmap font is 27 px.
+ */
+const CJK_JOIN_GAP_RATIO = 0.6;
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\u30fc\uff01-\uff0f]/u;
+
+/** The left word ends in a CJK glyph or an access key's ")" (ファイル(F)), and the right one starts with a CJK glyph. */
+function cjkItemBoundary(left: string, right: string): boolean {
+  const last = left.trimEnd().slice(-1);
+  const first = right.trimStart().charAt(0);
+  return CJK.test(first) && (CJK.test(last) || last === ")" || last === "）");
+}
+
 function mergeLines(lines: OcrWord[][], gapThreshold: number): OcrWord[] {
   // ── Step 2+3: within each line, sort left-to-right, then merge ─────────
   const result: OcrWord[] = [];
@@ -246,7 +264,9 @@ function mergeLines(lines: OcrWord[][], gapThreshold: number): OcrWord[] {
       const gap      = next.bbox.x - curRight;
       const avgH     = (cur.bbox.height + next.bbox.height) / 2;
       // DPI-safe threshold: whichever is larger — fixed floor or half glyph height
-      const maxGap = Math.max(gapThreshold, avgH * 0.5);
+      const maxGap = cjkItemBoundary(cur.text, next.text)
+        ? Math.min(Math.max(gapThreshold, avgH * 0.5), Math.max(cur.bbox.height, next.bbox.height) * CJK_JOIN_GAP_RATIO)
+        : Math.max(gapThreshold, avgH * 0.5);
 
       if (gap >= -2 && gap <= maxGap) {
         // Insert a space when the gap suggests a word boundary in Latin text
