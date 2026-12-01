@@ -31,6 +31,12 @@ export interface OcrWord {
    */
   rowAngle?: number;
   /**
+   * The engine's line (OcrLine) this word came from, numbered by runOcr (unique across reads). The engine puts each row of
+   * text in its own line, even where another column's words sit at in-between heights; mergeNearbyWords merges
+   * within it. Absent when an older win-ocr.exe did not send its lines' word counts, or they did not add up.
+   */
+  line?: number;
+  /**
    * Set by snapToDictionary when this word's text was corrected to a UIA dictionary label.
    * Holds the original (pre-correction) OCR text for debugging and dedupe.
    * Absent when the word was not corrected.
@@ -129,8 +135,9 @@ async function runOcrExe(pngBytes: Buffer, language: string, timeoutMs: number):
  * "words". Merging produces "ファイル" instead of "フ","ァ","イ","ル".
  *
  * Algorithm:
- *  1. Cluster words into visual lines by vertical midpoint proximity.
- *  2. Within each line, sort left-to-right.
+ *  1. Group words into lines: by the engine's line (`OcrWord.line`), words without one by vertical midpoint
+ *     proximity; lines top to bottom, lines on one row left to right.
+ *  2. Within each line, left to right (the order of the output: lines top to bottom, words left to right).
  *  3. Merge consecutive words whose horizontal gap ≤ max(gapThreshold, avgH×0.5).
  *
  * gapThreshold (default 12px) is a minimum baseline but the threshold scales
@@ -147,24 +154,48 @@ export function mergeNearbyWords(words: OcrWord[], gapThreshold = 12): OcrWord[]
 
 function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
   if (words.length === 0) return words;
+  return mergeLines(groupIntoLines(words), gapThreshold);
+}
 
+/**
+ * The words grouped into lines, top to bottom (lines on one row left to right).
+ *
+ * Words with the engine's line (`OcrWord.line`) are grouped by it. Re-clustering them by height compares each word
+ * with the previous one in mid-y order, so another column's words (or a small kana) at in-between heights chain two
+ * rows into one line, and merging that line joined a character of each row (internal #454: Settings' two-row
+ * paragraph read as "テ能", "た新"). Words without one (an older win-ocr.exe) are clustered by height as before.
+ */
+function groupIntoLines(words: OcrWord[]): OcrWord[][] {
+  return rowsTopToBottom(linesOf(words)).flat().map((line) => [...line].sort((a, b) => a.bbox.x - b.bbox.x));
+}
+
+/** The words by engine line, and those without one clustered by height; in no particular order. */
+function linesOf(words: OcrWord[]): OcrWord[][] {
+  const byEngineLine = new Map<number, OcrWord[]>();
+  const loose: OcrWord[] = [];
+  for (const w of words) {
+    if (w.line === undefined) { loose.push(w); continue; }
+    const line = byEngineLine.get(w.line);
+    if (line) line.push(w);
+    else byEngineLine.set(w.line, [w]);
+  }
+  return [...byEngineLine.values(), ...clusterByHeight(loose)];
+}
+
+const midY = (w: OcrWord): number => w.bbox.y + w.bbox.height / 2;
+
+/** Lines by height, each word compared with the previous one in mid-y order (the grouping before the engine's lines). */
+function clusterByHeight(words: OcrWord[]): OcrWord[][] {
+  if (words.length === 0) return [];
   // Sort by vertical midpoint (not raw y) to handle subpixel y-jitter
-  const sorted = [...words].sort(
-    (a, b) => (a.bbox.y + a.bbox.height / 2) - (b.bbox.y + b.bbox.height / 2)
-  );
-
-  // ── Step 1: cluster into lines ──────────────────────────────────────────
+  const sorted = [...words].sort((a, b) => midY(a) - midY(b));
   const lines: OcrWord[][] = [];
   let currentLine: OcrWord[] = [sorted[0]];
-
   for (let i = 1; i < sorted.length; i++) {
     const prev = currentLine[currentLine.length - 1];
     const cur  = sorted[i];
     const avgH = (prev.bbox.height + cur.bbox.height) / 2;
-    const prevMidY = prev.bbox.y + prev.bbox.height / 2;
-    const curMidY  = cur.bbox.y  + cur.bbox.height  / 2;
-
-    if (Math.abs(prevMidY - curMidY) < avgH * 0.6) {
+    if (Math.abs(midY(prev) - midY(cur)) < avgH * 0.6) {
       currentLine.push(cur);
     } else {
       lines.push(currentLine);
@@ -172,7 +203,36 @@ function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
     }
   }
   lines.push(currentLine);
+  return lines;
+}
 
+/**
+ * Lines top to bottom, in rows; lines on one row left to right. The engine lists lines by region (a column, then the
+ * next), and SoM numbers elements in this order (/code-review on #1092). A line joins a row when its mean midpoint is
+ * within 0.6 of their average height of the row's first line — the first, not the previous, or an in-between
+ * column's line would chain two rows of a paragraph again — and it does not overlap a line of the row horizontally.
+ */
+function rowsTopToBottom(lines: OcrWord[][]): OcrWord[][][] {
+  const placed = lines.map((ws) => ({
+    ws,
+    mid: ws.reduce((sum, w) => sum + midY(w), 0) / ws.length,
+    height: ws.reduce((sum, w) => sum + w.bbox.height, 0) / ws.length,
+    left: Math.min(...ws.map((w) => w.bbox.x)),
+    right: Math.max(...ws.map((w) => w.bbox.x + w.bbox.width)),
+  })).sort((a, b) => a.mid - b.mid);
+  const rows: Array<typeof placed> = [];
+  for (const line of placed) {
+    const row = rows.find((r) =>
+      Math.abs(line.mid - r[0]!.mid) < ((line.height + r[0]!.height) / 2) * 0.6
+      && r.every((l) => line.right <= l.left || line.left >= l.right));
+    if (row) row.push(line);
+    else rows.push([line]);
+  }
+  rows.sort((a, b) => a[0]!.mid - b[0]!.mid);
+  return rows.map((row) => row.sort((a, b) => a.left - b.left).map((l) => l.ws));
+}
+
+function mergeLines(lines: OcrWord[][], gapThreshold: number): OcrWord[] {
   // ── Step 2+3: within each line, sort left-to-right, then merge ─────────
   const result: OcrWord[] = [];
 
@@ -207,6 +267,7 @@ function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
           },
           // Merged as they lie (no one shared angle): a pair that agrees keeps its angle for the next pass.
           ...(cur.rowAngle !== undefined && cur.rowAngle === next.rowAngle ? { rowAngle: cur.rowAngle } : {}),
+          ...(cur.line !== undefined && cur.line === next.line ? { line: cur.line } : {}),
         };
       } else {
         result.push(cur);
@@ -258,7 +319,7 @@ export async function runOcr(pngBase64: string, language = detectOcrLanguage()):
   // Keyed case-blind; an exe that does not say clears the entry rather than leave another read's answer (agy on #961).
   if (typeof parsed.language === "string" && parsed.language !== "") ocrEngineLanguage.set(language.toLowerCase(), parsed.language);
   else ocrEngineLanguage.delete(language.toLowerCase());
-  const words: OcrRead = parsed.words ?? [];
+  const words: OcrRead = withEngineLines(parsed.words ?? []);
   // An older win-ocr.exe sends no angle, and a straight read needs no turn: the rects are used as they are.
   const size = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
   if (typeof parsed.textAngle === "number" && Number.isFinite(parsed.textAngle) && parsed.textAngle !== 0
@@ -267,6 +328,31 @@ export async function runOcr(pngBase64: string, language = detectOcrLanguage()):
   }
   return words;
 }
+
+/**
+ * win-ocr.exe sends each line's words in order, each with its line's word count (`lineWordCount`). Cut the list into
+ * lines by those counts and number them (`OcrWord.line`, unique across reads); the counts themselves are not kept. When any count is
+ * missing or the counts do not cut the list exactly (every word of a line carrying the same count), no word gets a
+ * line, and mergeNearbyWords groups by height as before.
+ */
+function withEngineLines(raw: Array<OcrWord & { lineWordCount?: unknown; lineCharCount?: unknown }>): OcrWord[] {
+  const words: OcrWord[] = raw.map(({ lineWordCount: _wc, lineCharCount: _cc, ...w }) => w);
+  const lines: number[] = [];
+  for (let i = 0, line = nextEngineLine; i < raw.length; line++) {
+    const n = raw[i]!.lineWordCount;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || i + n > raw.length) return words;
+    for (let k = i; k < i + n; k++) {
+      if (raw[k]!.lineWordCount !== n) return words;
+      lines.push(line);
+    }
+    i += n;
+  }
+  if (lines.length > 0) nextEngineLine = lines[lines.length - 1]! + 1;
+  return words.map((w, i) => ({ ...w, line: lines[i] }));
+}
+
+/** Engine lines are numbered across reads, so words of two reads never share a line (/code-review on #1092). */
+let nextEngineLine = 0;
 
 /** The engine's deskew: the angle it turned the image by before reading, and the image's size. */
 export interface OcrDeskew { textAngle: number; imageWidth: number; imageHeight: number }
@@ -431,7 +517,7 @@ export async function recognizeWindowByHwnd(
 
   // Convert image-local coords → window-local screen coords
   const scaledWords: OcrWord[] = rawWords.map((w) => ({
-    text: w.text,
+    ...w, // the engine's line with the text (internal #454)
     bbox: {
       x: Math.round(w.bbox.x * scaleX),
       y: Math.round(w.bbox.y * scaleY),
@@ -497,32 +583,20 @@ export async function recognizeWindow(
 }
 
 /**
- * Reconstruct lines of text from OCR words by clustering on y-midpoint and
- * sorting horizontally. Used by terminal({action:'read'}) OCR fallback to keep the 2D
- * structure intact (so sinceMarker stays comparable across UIA / OCR sources).
+ * Reconstruct lines of text from OCR words: one text line per visual row, its words left to right. Rows are the
+ * engine's lines (several on one row joined with a space), or for words without one, clustered on y-midpoint. Used by
+ * terminal({action:'read'}) OCR fallback to keep the 2D structure intact (so sinceMarker stays comparable across
+ * UIA / OCR sources).
  */
 export function ocrWordsToLines(words: OcrWord[]): string {
   if (words.length === 0) return "";
   // Rows are found in the engine's frame, where they are level (see mergeNearbyWords).
   const angle = sharedRowAngle(words);
   const level = angle === undefined ? words : words.map((w) => turnCentre(w, -angle));
-  const sorted = [...level].sort(
-    (a, b) => (a.bbox.y + a.bbox.height / 2) - (b.bbox.y + b.bbox.height / 2)
-  );
-  const lines: OcrWord[][] = [];
-  let cur: OcrWord[] = [sorted[0]!];
-  for (let i = 1; i < sorted.length; i++) {
-    const prev = cur[cur.length - 1]!;
-    const next = sorted[i]!;
-    const avgH = (prev.bbox.height + next.bbox.height) / 2;
-    const prevMid = prev.bbox.y + prev.bbox.height / 2;
-    const nextMid = next.bbox.y + next.bbox.height / 2;
-    if (Math.abs(prevMid - nextMid) < avgH * 0.6) cur.push(next);
-    else { lines.push(cur); cur = [next]; }
-  }
-  lines.push(cur);
-  return lines
-    .map((line) => line.sort((a, b) => a.bbox.x - b.bbox.x).map((w) => w.text).join(" "))
+  // The engine's lines where the words have them (internal #455, as mergeNearbyWords: #454); a row the engine
+  // split into several lines (a prompt and a right-aligned status) stays one text line (/code-review on #1092).
+  return rowsTopToBottom(linesOf(level))
+    .map((row) => row.map((line) => [...line].sort((a, b) => a.bbox.x - b.bbox.x).map((w) => w.text).join(" ")).join(" "))
     .join("\n");
 }
 
@@ -830,7 +904,9 @@ export function decideEffectiveScale(
  * (`elementGapThreshold`, default 35px) to join words that form a single
  * clickable element (e.g., "Save As", "検索 ボタン").
  *
- * The result is a flat array of `SomElement` ordered top→bottom, left→right.
+ * The result is a flat array of `SomElement` ordered top→bottom, left→right. Words of different engine lines
+ * (`OcrWord.line`) are not joined, even within the gap: the engine puts separate items on separate lines, so an
+ * icon stays apart from its label (internal #454; a label the engine splits over two lines stays two: #456).
  */
 export function clusterOcrWords(words: OcrWord[], elementGapThreshold = 35): SomElement[] {
   // Reuse the merge logic with a wider gap to produce element-level groups.
@@ -1063,7 +1139,7 @@ export async function runSomPipeline(
   // ── Scale OCR coords back to original image space (÷ effectiveScale) ────────
   // Use effectiveScale (not scale) — DPI/OOM guards may have clamped it to 1.
   const scaledWords: OcrWord[] = rawWords.map((w) => ({
-    text: w.text,
+    ...w, // the engine's line with the text (internal #454)
     bbox: {
       x:      Math.round(w.bbox.x      / effectiveScale),
       y:      Math.round(w.bbox.y      / effectiveScale),
@@ -1074,7 +1150,7 @@ export async function runSomPipeline(
 
   // Convert image-local → absolute screen coordinates
   const screenWords: OcrWord[] = scaledWords.map((w) => ({
-    text: w.text,
+    ...w, // the engine's line with the text (internal #454)
     bbox: {
       x:      origin.x + w.bbox.x,
       y:      origin.y + w.bbox.y,
@@ -1131,7 +1207,7 @@ export async function runSomPipeline(
 
   console.error(`[SoM] total pipeline: ${(performance.now() - _somT0).toFixed(1)}ms`);
 
-  // The stage-1 spans as well: the element pass joins neighbours up to 35 px apart ("OK Cancel"), and a caller
+  // The stage-1 spans as well: the element pass joins neighbours on one engine line up to 35 px apart ("OK Cancel"), and a caller
   // matching one label needs them apart (mouse_click({text}), /code-review on #1087).
   const spans = snapped.filter((w) => w.text.trim().length > 0).map((w) => ({
     text: w.text.trim(),

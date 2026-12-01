@@ -29,7 +29,14 @@ Each word object:
 | `lineWordCount` | `OcrLine.Words.Count` — number of word tokens in this line |
 | `lineCharCount` | `OcrLine.Text.Length` — full line text length including spaces |
 
-The server does not use them. A word-density confidence penalty
+Words are sent line by line, in order. The server cuts the list into the
+engine's lines by `lineWordCount` (`runOcr` → `OcrWord.line`) and merges words
+only within a line (internal #454): the engine puts each row in its own line,
+where grouping by height chained two rows through another column's words.
+Without the counts it falls back to grouping by height, so keep
+`lineWordCount` and the line-by-line order.
+
+`lineCharCount` is not used. A word-density confidence penalty
 (`lineWordCount / lineCharCount`) was written for over-split ASCII lines but
 never ran, and was removed (internal #442): Windows OCR gives Japanese one word
 per character with a space between each, and spaced page numbers
