@@ -301,7 +301,8 @@ export function detectOcrLanguage(): string {
 
 /**
  * Run Windows.Media.Ocr on a PNG image (provided as base64).
- * Returns words with bounding boxes in IMAGE-LOCAL coordinates.
+ * Returns `{ words, deskew? }`: the words with bounding boxes in IMAGE-LOCAL coordinates (the engine's deskewed frame),
+ * and the engine's deskew beside them when it turned the image.
  */
 export async function runOcr(pngBase64: string, language = detectOcrLanguage()): Promise<OcrRead> {
   if (!existsSync(EXE_PATH)) {

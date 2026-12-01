@@ -128,7 +128,7 @@ export function detectUiaBlind(
    - If DPI ≥ 144 (150%+): clamp to `scale=1` (DPI already high-res)
 4. **Preprocessing:** Call `nativeEngine.preprocessImage()` (Rust) or `sharp` fallback
 5. **PNG Encoding:** Sharp conversion of preprocessed grayscale buffer
-6. **OCR Execution:** `runOcr(pngBuffer)` → word list with bbox coords
+6. **OCR Execution:** `runOcr(pngBuffer)` → `{ words, deskew? }` (words with bbox coords, and the engine's deskew)
 7. **Coordinate Scaling Back:** Divide OCR results by `effectiveScale` (accounts for DPI/OOM guards)
 8. **Coordinate Translation:** Add window origin (image-local → screen-absolute)
 9. **Clustering:** `mergeNearbyWords()` → `clusterOcrWords()` → `SomElement[]`
