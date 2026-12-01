@@ -93,7 +93,7 @@ async function findWith(lang: string, hwnd: bigint, windowTitle: string, text: s
   if (first.found.kind !== "none") return first;
   if (!nativeEngine?.preprocessImage || !first.som.origin) return first;
   let som2: SomPipelineResult;
-  let lang2 = lang;
+  let lang2: string;
   try {
     // Asked again, not `lang`: the first read may have dropped a DESKTOP_TOUCH_OCR_LANG tag with no pack (win2 on #1106).
     lang2 = detectOcrLanguage();
