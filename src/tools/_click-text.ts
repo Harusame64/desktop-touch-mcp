@@ -25,6 +25,8 @@ export interface TextRead {
   reread?: true;
   /** The numbers of the labels only the second read has (all of them when the second read is the one used). */
   rereadOnly?: ReadonlySet<number>;
+  /** A label only the second read found reads the text: it is first in near, to be clicked by its number. */
+  rereadMatched?: true;
   /** Labels the second read added that are not listed (past REREAD_LIST_CAP). */
   rereadUnlisted?: number;
   /** The second read was tried and threw: its message. */
@@ -69,8 +71,9 @@ export const REREAD_LIST_CAP = 10;
  * The second read may only ADD: a label where the first read saw nothing (`firstSawIt`: not in a first-read label, and
  * not on its row close enough to have been joined to it). It never reinterprets what the first read saw — "Start" read out of a first-read "Press Start to begin"
  * is not added, so the whole-label rule holds (/code-review on #1104, six rounds; the user's choice, 2026-12-01). The
- * text is matched on the added labels only: one match is clicked (with a warning, mouse.ts), several are refused.
- * Every refusal lists the first read and up to REREAD_LIST_CAP added labels, those nearest the text first.
+ * added labels are never clicked: one that reads the text (or nearly) is listed first in near with its number, and the
+ * call is refused for the caller to click it by number (the user's choice after win2's A/B, 2026-12-01). A refusal lists
+ * the first read, every such added label, and up to REREAD_LIST_CAP others by OCR confidence.
  *
  * Skipped without the native preprocess (no binarisation: the same read twice) or a window not placed. A second read
  * that fails, or of a window that moved or changed size since the first, is not used, and the reply says why.
@@ -96,48 +99,31 @@ export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: 
     .map((l) => ({ ...l, id: ++next }));
   if (added.length === 0) return first;
   const rereadOnly = new Set(added.map((l) => l.id));
-  let onAdded = matchText(inReadingOrder(added), text, nth);
-  const labels = inReadingOrder([...first.labels, ...added]);
-  if (onAdded.kind === "one") {
-    // One match among the added is clicked only when nothing else on the window may be it: a first-read near candidate
-    // ("0K"), or a first-read label at which the second read reads the text too (the second read's label there was not
-    // added). Otherwise they are all listed as matches for the caller to choose (/code-review on #1104: ok_printer's
-    // OK under Printer read "0K", the one under Scanner missed — the second read's one "OK" would have won).
-    const alsoHere = numbered(som2)
-      .filter((l) => firstSawIt(l, first.labels) && matchText([l], text).kind === "one")
-      .flatMap((l) => first.labels.filter((f) => inside(l.clickAt, f.region)));
-    const others = [
-      ...first.found.near,
-      ...alsoHere.map((f) => ({ text: f.text, clickAt: { ...f.clickAt }, region: { ...f.region }, element: f.id, ...(Number.isFinite(f.confidence) && { confidence: f.confidence }) })),
-    ].filter((c, i, all) => all.findIndex((d) => d.element === c.element) === i);
-    if (others.length === 0) return { found: onAdded, labels, som: first.som, reread: true, rereadOnly };
-    onAdded = { kind: "several", matches: [onAdded.target, ...others] };
-  }
-  // Several matches among the added, or none: refused, listing the first read and up to REREAD_LIST_CAP added labels —
-  // the matches first, then the near candidates, then by OCR confidence.
-  const near = [...first.found.near, ...(onAdded.kind === "none" ? onAdded.near : [])];
-  const matchIds = new Set(onAdded.kind === "none" ? [] : onAdded.matches.map((m) => m.element));
-  const nearIds = new Set(near.map((n) => n.element));
-  const rank = (l: SomElement) => (matchIds.has(l.id) ? 0 : nearIds.has(l.id) ? 1 : 2);
-  // Every match and near candidate the reply names is listed and marked, so its number can be clicked; the cap is
-  // for the rest (/code-review on #1104).
-  const listedAdded = new Set([
-    ...added.filter((l) => rank(l) < 2).map((l) => l.id),
-    ...added.filter((l) => rank(l) === 2)
-      .sort((x, y) => (y.confidence ?? 0) - (x.confidence ?? 0))
-      .slice(0, Math.max(0, REREAD_LIST_CAP - added.filter((l) => rank(l) < 2).length))
-      .map((l) => l.id),
-  ]);
-  const shown = labels.filter((l) => !rereadOnly.has(l.id) || listedAdded.has(l.id));
+  // Never clicked (the user's choice after win2's A/B, 2026-12-01): every added label that reads the text, or nearly,
+  // goes into near with its number, and the call is refused — the caller clicks it by number. Deciding that one added
+  // match is safe to click took nine review rounds and still had holes; listing it costs one call, on these misses only.
+  const reads = (l: SomElement) => matchText([l], text).kind === "one";
+  const close = (l: SomElement) => { const f = matchText([l], text); return f.kind === "none" && f.near.length > 0; };
+  const rank = (l: SomElement) => (reads(l) ? 0 : close(l) ? 1 : 2);
   const candidate = (l: SomElement) => ({
     text: l.text, clickAt: { ...l.clickAt }, region: { ...l.region }, element: l.id,
     ...(Number.isFinite(l.confidence) && { confidence: l.confidence }),
   });
-  const found: TextTarget = onAdded.kind === "none" ? { kind: "none", read: shown.map(candidate), near } : onAdded;
+  const byRank = inReadingOrder(added).filter((l) => rank(l) < 2);
+  const others = added.filter((l) => rank(l) === 2)
+    .sort((x, y) => (y.confidence ?? 0) - (x.confidence ?? 0))
+    .slice(0, Math.max(0, REREAD_LIST_CAP - byRank.length));
+  const listed = new Set([...byRank, ...others].map((l) => l.id));
+  // Every label the reply names in near is listed and marked, so its number clicks; the cap is for the rest.
+  const shown = inReadingOrder([...first.labels, ...added]).filter((l) => !rereadOnly.has(l.id) || listed.has(l.id));
+  const near = [...byRank.filter(reads), ...first.found.near, ...byRank.filter((l) => !reads(l))]
+    .map((c) => ("id" in c ? candidate(c) : c));
   return {
-    found, labels: shown, som: first.som, reread: true,
-    rereadOnly: new Set([...rereadOnly].filter((id) => listedAdded.has(id))),
-    ...(added.length > listedAdded.size && { rereadUnlisted: added.length - listedAdded.size }),
+    found: { kind: "none", read: shown.map(candidate), near },
+    labels: shown, som: first.som, reread: true,
+    rereadOnly: new Set([...rereadOnly].filter((id) => listed.has(id))),
+    ...(byRank.some(reads) && { rereadMatched: true as const }),
+    ...(added.length > listed.size && { rereadUnlisted: added.length - listed.size }),
   };
 }
 

@@ -472,10 +472,9 @@ export const CLICK_TEXT_TEXT =
   "Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole " +
   "label must match, ignoring width, case and spaces, with every kind of dash taken as '-': 'Start' does not match 'Press Start to begin'. When " +
   "no label reads it, the window is read once more with a stronger preprocess for small captions (a few hundred ms more " +
-  "on a dialog, more on a large window at high DPI). That read only adds labels where the first saw nothing (it never " +
-  "re-reads a label the first read): such a label reading the text is clicked with a warning when nothing else may be " +
-  "it (a first-read look-alike such as '0K' makes it a refusal with both listed), and a refusal also lists every added " +
-  "match or near label and up to ten others (reread:'aggressive'). Nothing " +
+  "on a dialog, more on a large window at high DPI). That read only adds labels where the first saw nothing, and is " +
+  "never clicked from: a label it found reading the text is refused and listed first in context.near " +
+  "(rereadMatched), to click by its number. Nothing " +
   "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: each " +
   "label's element number, text, clickAt, region and OCR confidence; context.near: labels equal but for the OCR's " +
   "o/0, l/1/i, or for a Japanese access key such as 'ヘルプ(H)'). When several match, nothing is clicked and " +
@@ -735,6 +734,7 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
     ...(captureId !== undefined && { captureId }),
     ...(read.reread && { reread: "aggressive" as const }),
     ...(read.rereadFailed !== undefined && { rereadFailed: read.rereadFailed }),
+    ...(read.rereadMatched && { rereadMatched: true }),
     ...(read.rereadUnlisted !== undefined && { rereadUnlisted: `${read.rereadUnlisted} more label(s) the second read found are not listed` }),
   };
   // Every label read, also when several matched: which "OK" is the one under "Printer" is told by the labels around
@@ -776,7 +776,7 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
       : listed(found.read);
     const near = listed(found.near);
     return failWith(
-      new Error(`TextNotFound: no label on ${where} reads ${JSON.stringify(text)} as a whole (${found.read.length} label(s) read${found.near.length > 0 ? `; ${found.near.length} near, in context.near` : ""}). Nothing was clicked.${next}`),
+      new Error(`TextNotFound: no label on ${where} reads ${JSON.stringify(text)} as a whole (${found.read.length} label(s) read${found.near.length > 0 ? `; ${found.near.length} near, in context.near` : ""}). Nothing was clicked.${read.rereadMatched ? " A second, stronger read found a label reading it where the first saw nothing: context.near[0]." : ""}${next}`),
       "mouse_click",
       {
         text, hwnd: String(win.hwnd), ...withCapture, read: readList.list, ...(readList.cut && { readCut: readList.cut }),
@@ -907,7 +907,7 @@ export const mouseClickHandler = async ({
     const effectiveTitle = fromCapture?.title ?? resolvedWin?.title ?? windowTitle;
 
     // Public #1068 / #1070: the label with this text, read now on that window.
-    let byText: { text: string; read: string; nth: number; of: number; reread?: "aggressive" } | undefined;
+    let byText: { text: string; read: string; nth: number; of: number } | undefined;
     let textPinned: bigint | undefined;
     const textWarnings: string[] = [];
     if (text !== undefined) {
@@ -933,13 +933,7 @@ export const mouseClickHandler = async ({
       const found = read.found;
       if (found.kind !== "one") return textNotClicked(found, text, win, read);
       x = found.target.clickAt.x; y = found.target.clickAt.y;
-      const fromReread = found.target.element !== undefined && read.rereadOnly?.has(found.target.element) === true;
-      byText = { text, read: found.target.text, nth: found.nth, of: found.of, ...(fromReread && { reread: "aggressive" as const }) };
-      // Adaptive binarisation can make a short label out of texture: said, with how sure the OCR was (/code-review on #1104).
-      if (fromReread) {
-        const c = found.target.confidence;
-        textWarnings.push(`The label was read only on a second, stronger read of the window${c !== undefined ? ` (OCR confidence ${Math.round(c * 100) / 100})` : ""}: check that the click hit the control you meant.`);
-      }
+      byText = { text, read: found.target.text, nth: found.nth, of: found.of };
       textPinned = win.hwnd;
       // Case and width are folded (the OCR varies on them), so "START" can click a label read "Start": said, so a caller
       // who meant another label that reads differently (a pixel-font START read "STRRT") can tell (win2 on #1087).

@@ -286,13 +286,16 @@ describe("a text the first read misses is read once more with the aggressive pre
     mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive" ? aggressive() : auto()));
   });
 
-  it("clicks OK that only the second read found, says so and warns", async () => {
+  it("OK only the second read found is not clicked: refused, first in near with a number that clicks it (plan B)", async () => {
     const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" }));
     expect(mockSom.mock.calls.map(policyOf)).toEqual(["auto", "aggressive"]);
-    expect(r.ok).toBe(true);
+    expect(mockClick).not.toHaveBeenCalled();
+    expect(r.code).toBe("TextNotFound");
+    expect(r.context.rereadMatched).toBe(true);
+    expect(r.error).toContain("A second, stronger read found a label reading it");
+    expect(r.context.near[0]).toMatchObject({ text: "OK", clickAt: { x: 330, y: 330 } });
+    await mouseClickHandler({ ...CLICK, captureId: r.context.captureId, element: r.context.near[0].element } as never);
     expect(mockMove).toHaveBeenCalledWith(330, 330, 0);
-    expect(r.clickedText).toMatchObject({ text: "OK", read: "OK", reread: "aggressive" });
-    expect(JSON.stringify(r)).toContain("read only on a second, stronger read");
   });
 
   it("still not found (Cancel read as Oancel): the first read plus what only the second found, numbered after it", async () => {
@@ -372,23 +375,23 @@ describe("a text the first read misses is read once more with the aggressive pre
     expect(r.code).toBe("TextNotFound");
   });
 
-  it("ok_printer: one OK read '0K', the other missed — the second read's one OK is not clicked; both are listed (/code-review on #1104)", async () => {
+  it("ok_printer: one OK read '0K', the other only by the second read — both in near, nothing clicked", async () => {
     mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
       ? som([el("OK", 192, 343, 0.6), el("OK", 412, 343, 0.6)])
       : som([el("Printer", 192, 300, 0.7), el("Scanner", 412, 300, 0.7), el("0K", 192, 343, 0.5)])));
     const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" }));
     expect(mockClick).not.toHaveBeenCalled();
-    expect(r.code).toBe("TextNotUnique");
-    expect(r.context.matches.map((c: { text: string }) => c.text).sort()).toEqual(["0K", "OK"]);
+    expect(r.code).toBe("TextNotFound");
+    expect(r.context.near.map((c: { text: string }) => c.text)).toEqual(["OK", "0K"]);
   });
 
   it("every added match a refusal names has a number that clicks, past the cap of 10 (/code-review on #1104)", async () => {
     const oks = Array.from({ length: 12 }, (_, i) => el("OK", 60 + (i % 6) * 90, 320 + Math.floor(i / 6) * 40, 0.5));
     mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive" ? som(oks) : auto()));
     const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" }));
-    expect(r.code).toBe("TextNotUnique");
-    expect(r.context.matches).toHaveLength(12);
-    const last = r.context.matches[11];
+    expect(r.code).toBe("TextNotFound");
+    expect(r.context.near).toHaveLength(12);
+    const last = r.context.near[11];
     const picked = reply(await mouseClickHandler({ ...CLICK, captureId: r.context.captureId, element: last.element } as never));
     expect(picked.ok).toBe(true);
     expect(mockMove).toHaveBeenLastCalledWith(last.clickAt.x, last.clickAt.y, 0);
@@ -403,15 +406,14 @@ describe("a text the first read misses is read once more with the aggressive pre
     expect(r.code).toBe("TextNotFound");
   });
 
-  it("several matches only the second read has are refused, listed first among the added", async () => {
+  it("several matches only the second read has are all in near, in reading order", async () => {
     mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
-      ? som([el("OK", 330, 330, 0.6), el("OK", 470, 330, 0.6)])
+      ? som([el("OK", 470, 330, 0.6), el("OK", 330, 330, 0.6)])
       : auto()));
     const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" }));
     expect(mockClick).not.toHaveBeenCalled();
-    expect(r.code).toBe("TextNotUnique");
-    expect(r.context.reread).toBe("aggressive");
-    expect(texts(r)).toEqual(["QVOK dialog", "Save the changes?", "OK", "OK"]);
+    expect(r.code).toBe("TextNotFound");
+    expect(r.context.near.map((c: { clickAt: { x: number } }) => c.clickAt.x)).toEqual([330, 470]);
   });
 
 
@@ -442,14 +444,13 @@ describe("a text the first read misses is read once more with the aggressive pre
     expect(mockSom.mock.calls.map(policyOf)).toEqual(["auto"]);
   });
 
-  it("clicks a one-character caption only the second read has, with the warning (no confidence gate)", async () => {
+  it("a one-character caption only the second read has is listed in near, not clicked", async () => {
     mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
       ? som([el("X", 560, 215, 0.48)])
       : auto()));
     const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "X" }));
-    expect(r.ok).toBe(true);
-    expect(mockMove).toHaveBeenCalledWith(560, 215, 0);
-    expect(r.clickedText.reread).toBe("aggressive");
+    expect(mockClick).not.toHaveBeenCalled();
+    expect(r.context.near[0].text).toBe("X");
   });
 
   it("caps the list at 50 even when the second read adds more (/code-review on #1104)", async () => {
