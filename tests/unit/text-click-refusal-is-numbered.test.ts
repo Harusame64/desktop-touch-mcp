@@ -199,6 +199,40 @@ describe("a text click that clicks nothing hands back a numbered read", () => {
     expect(mockMove).toHaveBeenCalledWith(192, 300, 0);
   });
 
+  it("numbers as the image draws them: a split element's labels get new numbers, and its drawn number clicks nothing (/code-review on #1100)", async () => {
+    const span = (text: string, x: number, y: number) => ({ text, clickAt: { x, y }, region: { x: x - 15, y: y - 6, width: 30, height: 12 } });
+    // The pipeline joined [OK] [Cancel] into element 2 (badge "2" between them); labelsOf splits it.
+    mockSom.mockResolvedValue({
+      somImage: { base64: pngHeader(600, 400), mimeType: "image/png" }, preprocessScale: 2,
+      elements: [
+        { id: 1, text: "Save changes?", clickAt: { x: 300, y: 250 }, region: { x: 250, y: 244, width: 100, height: 12 }, confidence: 0.8 },
+        { id: 2, text: "OK Cancel", clickAt: { x: 300, y: 330 }, region: { x: 225, y: 324, width: 150, height: 12 }, confidence: 0.8 },
+      ],
+      spans: [span("Save changes?", 300, 250), span("OK", 240, 330), span("Cancel", 360, 330)],
+      origin: { x: RECT.x, y: RECT.y }, windowRect: { ...RECT }, resolvedWindowTitle: TITLE, resolvedHwnd: String(HWND),
+    });
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "Close" }));
+    expect(r.context.read.map((c: { element: number; text: string }) => [c.element, c.text])).toEqual([
+      [1, "Save changes?"], [3, "OK"], [4, "Cancel"],
+    ]);
+    const drawn = reply(await mouseClickHandler({ ...CLICK, captureId: r.context.captureId, element: 2 } as never));
+    expect(drawn.code).toBe("InvalidArgs");
+    expect(mockClick).not.toHaveBeenCalled();
+    await mouseClickHandler({ ...CLICK, captureId: r.context.captureId, element: 4 } as never);
+    expect(mockMove).toHaveBeenCalledWith(360, 330, 0);
+  });
+
+  it("when nothing was read, offers no number and saves nothing", async () => {
+    mockSom.mockResolvedValue({
+      somImage: { base64: pngHeader(600, 400), mimeType: "image/png" }, elements: [], spans: [], preprocessScale: 2,
+      origin: { x: RECT.x, y: RECT.y }, windowRect: { ...RECT }, resolvedWindowTitle: TITLE, resolvedHwnd: String(HWND),
+    });
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "Start" }));
+    expect(r.code).toBe("TextNotFound");
+    expect(r.context.captureId).toBeUndefined();
+    expect(r.error).not.toContain("element: N");
+  });
+
   it("without an image (no SoM renderer) it lists as before, with no numbers and no captureId", async () => {
     mockSom.mockResolvedValue({ somImage: null, elements: PRINTERS(), preprocessScale: 2, origin: { x: RECT.x, y: RECT.y }, resolvedWindowTitle: TITLE });
     const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" }));

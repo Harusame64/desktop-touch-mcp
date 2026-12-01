@@ -463,7 +463,8 @@ const CAPTURE_WINDOW_RESIZED =
 /** Public #1070: a Set-of-Marks capture is not compared with the window now (its image carries the marks). */
 const AT_POINT_ANNOTATED =
   "The point was not compared with the window now: a Set-of-Marks image carries the drawn marks. If the window's " +
-  "contents may have changed since (scrolled, reordered), take a new screenshot(detail:'som') and click by its numbers.";
+  "contents may have changed since (scrolled, reordered), read it again (screenshot(detail:'som'), or mouse_click({text}) " +
+  "for a capture from its refusal) and click by the new numbers.";
 
 /** Public #1068 / #1070: click by the text on a window (src/tools/_click-text.ts). */
 export const CLICK_TEXT_TEXT =
@@ -473,8 +474,9 @@ export const CLICK_TEXT_TEXT =
   "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: each " +
   "label's element number, text, clickAt, region and OCR confidence; context.near: labels equal but for the OCR's " +
   "o/0, l/1/i, or for a Japanese access key such as 'ヘルプ(H)'). When several match, nothing is clicked and " +
-  "context.matches lists them. Click one by its number with mouse_click({captureId: context.captureId, element}) — " +
-  "chosen by its place or despite garbled text — or call again with its text or nth. Not with x/y, captureId, origin or fixId.";
+  "context.matches lists them. When the reply has context.captureId (the read was saved with its numbers), click one by " +
+  "its number with mouse_click({captureId: context.captureId, element}) — chosen by its place or despite garbled text; " +
+  "otherwise call again with its text or nth. Not with x/y, captureId, origin or fixId.";
 
 const captureIdParam = z.string().min(1).optional().describe(CAPTURE_ID_TEXT + CLICK_AT_POINT_TEXT + " Not with origin or scale.");
 const dragCaptureIdParam = z.string().min(1).optional().describe(CAPTURE_ID_TEXT + " Both ends are pixels of that image.");
@@ -490,8 +492,8 @@ export const mouseClickSchema = {
   ),
   text: z.string().min(1).optional().describe(CLICK_TEXT_TEXT),
   element: z.coerce.number().int().positive().optional().describe(
-    "With the captureId of a screenshot(detail:'som') reply: click that reply's element by its id (the number drawn " +
-    "on the image), at its centre in that capture, following the window if it moved since. The number names that one " +
+    "With the captureId of a screenshot(detail:'som') reply, or of a mouse_click({text}) refusal: click that reply's " +
+    "element by its number (screenshot: drawn on the image; refusal: context.read/matches[].element), at its centre in that capture, following the window if it moved since. The number names that one " +
     "read, so a later read that changes the text does not change what it points at. Not with x/y or text."
   ),
   nth: z.coerce.number().int().positive().optional().describe(
@@ -799,7 +801,7 @@ export const mouseClickHandler = async ({
     return failArgs("nth picks among labels found by text: pass text with it.", "mouse_click");
   } else if (element !== undefined) {
     if (fixId !== undefined) return failArgs("element names a point in a capture; a fixId names its own point: pass one.", "mouse_click");
-    if (captureId === undefined) return failArgs("element names a numbered element of a screenshot(detail:'som') capture: pass its captureId.", "mouse_click");
+    if (captureId === undefined) return failArgs("element names a numbered element of a screenshot(detail:'som') capture or a mouse_click({text}) refusal: pass its captureId.", "mouse_click");
     if (xIn !== undefined || yIn !== undefined) return failArgs("element gives the point itself: pass it without x/y.", "mouse_click");
   } else if (fixId === undefined && (xIn === undefined || yIn === undefined)) {
     return failArgs("x and y are required (or text, to click a label read on the window).", "mouse_click");
@@ -847,7 +849,7 @@ export const mouseClickHandler = async ({
     // Public #1070: an element of a Set-of-Marks capture, by the number drawn on it.
     if (element !== undefined && fromCapture) {
       const marks = fromCapture.space.marks;
-      if (!marks) return failArgs(`element needs a screenshot(detail:'som') capture; ${fromCapture.space.captureId} has no numbered elements.`, "mouse_click");
+      if (!marks) return failArgs(`element needs a screenshot(detail:'som') capture or a mouse_click({text}) refusal's; ${fromCapture.space.captureId} has no numbered elements.`, "mouse_click");
       const mark = marks.find((m) => m.id === element);
       if (!mark) return failArgs(`no element ${element} in capture ${fromCapture.space.captureId} (its elements are ${marks.length > 0 ? `1-${Math.max(...marks.map((m) => m.id))}` : "none"}).`, "mouse_click");
       x = mark.x; y = mark.y;

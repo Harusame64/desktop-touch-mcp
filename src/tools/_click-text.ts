@@ -13,7 +13,11 @@ export type { TextCandidate, TextTarget } from "./_text-match.js";
 
 export interface TextRead {
   found: TextTarget;
-  /** The labels read, numbered 1… in reading order (the numbers the refusal lists). */
+  /**
+   * The labels read, in reading order, numbered as the SoM image draws them: a label that is a pipeline element keeps
+   * its element's id; one split from an element ([OK] [Cancel] read as one) gets a number after the last drawn one, so
+   * a badge in the image names either the same label or none (/code-review on #1100).
+   */
   labels: SomElement[];
   som: SomPipelineResult;
 }
@@ -21,21 +25,23 @@ export interface TextRead {
 /** Read `hwnd`'s window now and find `text` on it. */
 export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: string, nth?: number): Promise<TextRead> {
   const som = await runSomPipeline(windowTitle, hwnd, detectOcrLanguage());
-  const labels = labelsOf(som).map((l, i) => ({ ...l, id: i + 1 }));
+  let next = som.elements.reduce((m, el) => Math.max(m, el.id), 0);
+  const labels = labelsOf(som).map((l) => (l.id > 0 ? l : { ...l, id: ++next }));
   return { found: matchText(labels, text, nth), labels, som };
 }
 
 /**
  * Save a read as a capture whose marks are the labels' numbers, so a refusal's next step is one call:
  * mouse_click({captureId, element}) — no screenshot round trip (the user's direction after the OCR-click benchmark,
- * 2026-12-01: text first, numbers second). The image saved is the SoM bitmap; its drawn numbers are the pipeline's
- * elements and differ from these where a label was split from its element, so the reply does not link it.
- * undefined when the read has no image or no screen origin, or the save fails: the refusal then lists without numbers.
+ * 2026-12-01: text first, numbers second). The image saved is the SoM bitmap; its badges are the labels' numbers,
+ * except that an element split into labels has its badge with no mark (clicking it is refused) and the labels split
+ * from it have numbers with no badge. undefined when nothing was read, the read has no image or no screen origin, or
+ * the save fails: the refusal then lists without numbers.
  */
 export function saveTextRead(read: TextRead): string | undefined {
   const { som, labels } = read;
   const origin = som.origin;
-  if (!som.somImage || !origin) return undefined;
+  if (!som.somImage || !origin || labels.length === 0) return undefined;
   try {
     const dims = pngDimensions(som.somImage.base64) ?? { width: 0, height: 0 };
     const hwnd = som.resolvedHwnd;
