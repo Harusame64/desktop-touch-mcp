@@ -334,6 +334,8 @@ A capture of the window itself rather than of the screen, retained for back-comp
 
 > Word-level Windows OCR (`Windows.Media.Ocr`) is reached through `screenshot`
 
+- The OCR language is `DESKTOP_TOUCH_OCR_LANG` when set (a BCP-47 tag such as `en-US`), for every road that does not take `ocrLanguage`; unset, malformed, or once an OCR shows Windows has no pack for it (win-ocr read with another engine), the locale's primary language (internal #460).
+
 - `detail:'ocr'` (and the `ocrFallback` read) maps a WGC frame's words through the visible frame too. When that frame cannot be placed (unreadable, or the window moved between the capture and the read), the words go through the rect and `hints.warnings` says they may be off by the border, about 7 px at 100% scaling (internal #457; win2 found no such case on normal or maximised windows at 96 dpi).
 > itself — `detail="text"` with `ocrFallback="auto"` (default) fires OCR when UIA
 > is sparse/empty or the foreground is Chromium; `ocrFallback="always"` forces it.

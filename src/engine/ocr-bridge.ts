@@ -314,8 +314,8 @@ function mergeLines(lines: OcrWord[][], gapThreshold: number): OcrWord[] {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Detect the best OCR language from the Windows system locale via
- * Intl.DateTimeFormat().resolvedOptions().locale (reads OS preferred language).
+ * The OCR language: DESKTOP_TOUCH_OCR_LANG when set (and Windows has an OCR pack for it), otherwise the Windows
+ * system locale via Intl.DateTimeFormat().resolvedOptions().locale (reads OS preferred language).
  *
  * Returns the BCP-47 primary tag verbatim (e.g. "ja", "en", "zh") so
  * win-ocr.exe / Windows.Media.Ocr can resolve it against whichever language
@@ -323,10 +323,26 @@ function mergeLines(lines: OcrWord[][], gapThreshold: number): OcrWord[] {
  * is empty (extremely rare; happens with stripped-down container images).
  */
 export function detectOcrLanguage(): string {
+  // Internal #460: DESKTOP_TOUCH_OCR_LANG picks the language for every OCR road (an English app on a Japanese
+  // machine), unless an OCR with it showed that Windows has no pack for it: then the locale, as without it.
+  const wanted = configuredOcrLanguage();
+  if (wanted !== undefined && !ocrLanguageMissing.has(wanted.toLowerCase())) return wanted;
   const locale = Intl.DateTimeFormat().resolvedOptions().locale;
   const primary = locale.split("-")[0]?.toLowerCase();
   return primary || "en";
 }
+
+/** The environment variable that sets the OCR language (BCP-47, e.g. "en-US" or "en"). */
+export const OCR_LANGUAGE_ENV = "DESKTOP_TOUCH_OCR_LANG";
+
+/** DESKTOP_TOUCH_OCR_LANG when it is set to something shaped like a BCP-47 tag, else undefined. */
+function configuredOcrLanguage(): string | undefined {
+  const raw = process.env[OCR_LANGUAGE_ENV]?.trim();
+  return raw && /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(raw) ? raw : undefined;
+}
+
+/** Languages asked for by DESKTOP_TOUCH_OCR_LANG that an OCR read with another engine (no pack installed). */
+const ocrLanguageMissing = new Set<string>();
 
 /**
  * Run Windows.Media.Ocr on a PNG image (provided as base64).
@@ -347,7 +363,15 @@ export async function runOcr(pngBase64: string, language = detectOcrLanguage()):
   };
   if (parsed.error) throw new Error(parsed.error);
   // Keyed case-blind; an exe that does not say clears the entry rather than leave another read's answer (agy on #961).
-  if (typeof parsed.language === "string" && parsed.language !== "") ocrEngineLanguage.set(language.toLowerCase(), parsed.language);
+  if (typeof parsed.language === "string" && parsed.language !== "") {
+    ocrEngineLanguage.set(language.toLowerCase(), parsed.language);
+    // The configured language has no engine: later reads use the locale's (internal #460). This read already went
+    // through win-ocr's own fallback, and its warning (ocrLanguageWarning) says so.
+    const wanted = configuredOcrLanguage();
+    if (wanted !== undefined && wanted.toLowerCase() === language.toLowerCase() && !sameOcrLanguage(language, parsed.language)) {
+      ocrLanguageMissing.add(wanted.toLowerCase());
+    }
+  }
   else ocrEngineLanguage.delete(language.toLowerCase());
   const words = withEngineLines(parsed.words ?? []);
   // An older win-ocr.exe sends no angle, and a straight read needs no turn: the rects are used as they are.
@@ -502,6 +526,7 @@ export function ocrLanguageWarning(requested: string): string | null {
 /** Test seam: forget what win-ocr reported. */
 export function _resetOcrLanguageUsedForTest(): void {
   ocrEngineLanguage.clear();
+  ocrLanguageMissing.clear();
 }
 
 /** Internal #457: the warning when a WGC frame could not be placed and its words went through the window rect. */
