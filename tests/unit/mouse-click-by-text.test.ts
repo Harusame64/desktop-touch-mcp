@@ -286,7 +286,7 @@ describe("mouse_click({windowTitle, text})", () => {
     expect(mockClick).not.toHaveBeenCalled();
     expect(r.ok).toBe(false);
     expect(r.code).toBe("TextNotFound");
-    expect(r.context.read).toContainEqual({ text: "STRRT", clickAt: { x: 520, y: 350 } });
+    expect(r.context.read).toContainEqual({ text: "STRRT", clickAt: { x: 520, y: 350 }, region: { x: 480, y: 338, width: 80, height: 24 }, confidence: 0.9 });
     expect(r.context.read).toHaveLength(10);
   });
 
