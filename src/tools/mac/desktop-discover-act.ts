@@ -227,10 +227,9 @@ async function macDiscoverOnce(
   // hwnd: the facade reads an hwnd as a Win32 handle (its identity, its UIA cache; gate 2 on #928).
   const seeInput = windowId !== undefined ? { ...rest, target: { macWindowId: String(windowId) } } : rest;
   state.discoverMenuBar = menuBar === true;
-  // The schema promises raw rects for view:"debug"; the facade adds them only for `debug`.
   let output;
   try {
-    output = await facade.see(seeInput.view === "debug" ? { ...seeInput, debug: true } : seeInput);
+    output = await facade.see(seeInput);
   } finally {
     state.discoverMenuBar = false;
   }
