@@ -333,14 +333,13 @@ A capture of the window itself rather than of the screen, retained for back-comp
 - `PW_RENDERFULLCONTENT` is the default flag (set `fullContent=false` for the legacy flag-0 mode when a GPU game / video window hangs PrintWindow).
 
 > Word-level Windows OCR (`Windows.Media.Ocr`) is reached through `screenshot`
-
-- The OCR language is `DESKTOP_TOUCH_OCR_LANG` when set (a BCP-47 tag such as `en-US`), for every road that does not take `ocrLanguage`; unset, malformed, or once an OCR shows Windows has no pack for it (win-ocr read with another engine), the locale's primary language (internal #460).
-
-- `detail:'ocr'` (and the `ocrFallback` read) maps a WGC frame's words through the visible frame too. When that frame cannot be placed (unreadable, or the window moved between the capture and the read), the words go through the rect and `hints.warnings` says they may be off by the border, about 7 px at 100% scaling (internal #457; win2 found no such case on normal or maximised windows at 96 dpi).
 > itself — `detail="text"` with `ocrFallback="auto"` (default) fires OCR when UIA
 > is sparse/empty or the foreground is Chromium; `ocrFallback="always"` forces it.
 > The standalone `screenshot_ocr` / `get_screen_info` tools were absorbed during
 > the Phase 1–4 surface consolidation.
+
+- The OCR language is `DESKTOP_TOUCH_OCR_LANG` when set (a BCP-47 tag such as `en-US`), for every road that does not take `ocrLanguage`; unset, malformed, or once an OCR shows Windows has no pack for it (win-ocr read with another engine), the locale's primary language (internal #460). While it is set but not in use, every OCR reply that read with the server's language says why (`ocr_language_config_ignored`); a pack added later takes a server restart.
+- `detail:'ocr'` (and the `ocrFallback` read) maps a WGC frame's words through the visible frame too. When that frame cannot be placed (unreadable, or the window moved between the capture and the read), the words go through the rect and `hints.warnings` says they may be off by the border, about 7 px at 100% scaling (internal #457; win2 found no such case on normal or maximised windows at 96 dpi).
 
 #### `screenshot(detail="text")` — SoM fallback
 When `detectUiaBlind()` fires (fewer than 5 UIA elements, or a single Pane covering ≥ 90% of the window with fewer than 5 other actionable elements), `screenshot(detail="text")` automatically activates the Hybrid Non-CDP pipeline instead of returning an empty element list:

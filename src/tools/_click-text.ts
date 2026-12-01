@@ -29,6 +29,8 @@ export interface TextRead {
   rereadMatched?: true;
   /** Labels the second read added that are not listed (past REREAD_LIST_CAP). */
   rereadUnlisted?: number;
+  /** The OCR language the reads asked for (for ocrLanguageWarning). */
+  language?: string;
   /** The second read was tried and threw: its message. */
   rereadFailed?: string;
 }
@@ -80,6 +82,10 @@ export const REREAD_LIST_CAP = 10;
  */
 export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: string, nth?: number): Promise<TextRead> {
   const lang = detectOcrLanguage();
+  return { ...(await findWith(lang, hwnd, windowTitle, text, nth)), language: lang };
+}
+
+async function findWith(lang: string, hwnd: bigint, windowTitle: string, text: string, nth?: number): Promise<TextRead> {
   const first = readOf(await runSomPipeline(windowTitle, hwnd, lang), text, nth);
   if (first.found.kind !== "none") return first;
   if (!nativeEngine?.preprocessImage || !first.som.origin) return first;

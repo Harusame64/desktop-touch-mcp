@@ -1545,7 +1545,7 @@ export const STUB_TOOL_CATALOG: StubToolCatalogEntry[] = [
           ]
         },
         "ocrLanguage": {
-          "description": "BCP-47 language tag for the OCR engine (e.g. 'ja', 'en-US'). Auto-detects from system locale when omitted. Used when detail='text' (OCR fallback), 'som' or 'ocr'. With no OCR pack installed for it, Windows reads with another installed language and hints.warnings says so (ocr_language_fallback).",
+          "description": "BCP-47 language tag for the OCR engine (e.g. 'ja', 'en-US'). When omitted: the server's OCR language (DESKTOP_TOUCH_OCR_LANG, else the system locale). Used when detail='text' (OCR fallback), 'som' or 'ocr'. With no OCR pack installed for it, Windows reads with another installed language and hints.warnings says so (ocr_language_fallback).",
           "type": "string"
         },
         "preprocessPolicy": {
@@ -1971,7 +1971,7 @@ export const STUB_TOOL_CATALOG: StubToolCatalogEntry[] = [
           ]
         },
         "ocrLanguage": {
-          "description": "BCP-47 language tag for OCR fallback. Auto-detects from system locale when omitted.",
+          "description": "BCP-47 language tag for OCR fallback. When omitted: the server's OCR language (DESKTOP_TOUCH_OCR_LANG, else the system locale).",
           "type": "string",
           "maxLength": 20
         },

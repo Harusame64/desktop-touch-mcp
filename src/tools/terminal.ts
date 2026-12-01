@@ -125,7 +125,7 @@ export const terminalReadSchema = {
   sinceMarker: z.string().max(64).optional().describe("Marker returned from a previous call. If found in current text, only the diff is returned."),
   stripAnsi: coercedBooleanWithDefault(true).describe("Strip ANSI escape sequences (default true)."),
   source: z.enum(["auto", "uia", "ocr"]).default("auto").describe("'auto' = UIA TextPattern then OCR fallback; 'uia' = TextPattern only (fail on miss); 'ocr' = OCR only."),
-  ocrLanguage: z.string().max(20).optional().describe("BCP-47 language tag for OCR fallback. Auto-detects from system locale when omitted."),
+  ocrLanguage: z.string().max(20).optional().describe("BCP-47 language tag for OCR fallback. When omitted: the server's OCR language (DESKTOP_TOUCH_OCR_LANG, else the system locale)."),
 };
 
 export const terminalSendSchema = {
