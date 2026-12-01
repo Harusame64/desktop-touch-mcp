@@ -1592,8 +1592,7 @@ export const screenshotOcrHandler = async ({
 
     // Scale image-local bboxes → screen coords, then merge adjacent characters
     const scaledWords = rawWords.map((w) => ({
-      text: w.text,
-      ...(w.line !== undefined ? { line: w.line } : {}),
+      ...w, // the engine's line with the text (internal #454)
       bbox: {
         x: Math.round(origin.x + w.bbox.x * scaleX),
         y: Math.round(origin.y + w.bbox.y * scaleY),

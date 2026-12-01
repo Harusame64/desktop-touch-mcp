@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, vi } from "vitest";
 import { EventEmitter } from "node:events";
-import { mergeNearbyWords, type OcrWord } from "../../src/engine/ocr-bridge.js";
+import { mergeNearbyWords, ocrWordsToLines, clusterOcrWords, type OcrWord } from "../../src/engine/ocr-bridge.js";
 
 const w = (text: string, x: number, y: number, width: number, height: number, line?: number): OcrWord =>
   ({ text, bbox: { x, y, width, height }, ...(line !== undefined ? { line } : {}) });
@@ -39,6 +39,29 @@ describe("mergeNearbyWords merges within the engine's lines", () => {
       w("（", 150, 47, 6, 21, 0), w("般", 156, 50, 14, 15, 0),
     ];
     expect(mergeNearbyWords(row).map((m) => m.text)).toEqual(["は引、一（般"]);
+  });
+
+  it("returns lines top to bottom though the engine lists one column's lines first (/code-review on #1092)", () => {
+    // The engine's line 0 is the content column's lower row, line 1 its upper row, line 2 the nav column.
+    const ws = [w("下", 300, 60, 14, 14, 0), w("上", 300, 20, 14, 14, 1), w("左", 20, 22, 14, 14, 2)];
+    expect(mergeNearbyWords(ws).map((m) => m.text)).toEqual(["左", "上", "下"]);
+    expect(clusterOcrWords(ws).map((e) => [e.id, e.text])).toEqual([[1, "左"], [2, "上"], [3, "下"]]);
+  });
+
+  it("groups the words that have an engine line by it, even when another word has none", () => {
+    const ws = [...chained, w("孤", 600, 400, 14, 14)];
+    const texts = mergeNearbyWords(ws).map((m) => m.text);
+    expect(texts).toContain("テ以");
+    expect(texts).toContain("孤");
+    expect(texts.some((t) => /[可能っ]/.test(t) && /[テ以]/.test(t))).toBe(false);
+  });
+
+  it("ocrWordsToLines (terminal and scroll read) prints the engine's lines (internal #455)", () => {
+    const text = ocrWordsToLines(chained);
+    expect(text.split("\n")).toContain("可 能 っ");
+    expect(text.split("\n")).toContain("テ 以");
+    const noLines = ocrWordsToLines(chained.map(({ line: _l, ...rest }) => rest));
+    expect(noLines.split("\n").some((l) => /[可能]/.test(l) && /[テ以]/.test(l))).toBe(true);
   });
 
   it("keeps the line on a merged word so a second pass (the SoM element pass) still groups by it", () => {
@@ -89,9 +112,17 @@ describe("runOcr numbers the engine's lines from win-ocr.exe's word counts", () 
   it("cuts the words into lines by their counts and drops the counts", async () => {
     exeWords = [exe("可", 2), exe("能", 2), exe("ト", 1), exe("テ", 3), exe("ィ", 3), exe("以", 3)];
     const words = await runOcr("", "ja");
-    expect(words.map((x) => x.line)).toEqual([0, 0, 1, 2, 2, 2]);
+    const first = words[0]!.line!;
+    expect(words.map((x) => x.line! - first)).toEqual([0, 0, 1, 2, 2, 2]);
     expect(words[0]).not.toHaveProperty("lineWordCount");
     expect(words[0]).not.toHaveProperty("lineCharCount");
+  });
+
+  it("numbers lines across reads, so two reads' words never share a line (/code-review on #1092)", async () => {
+    exeWords = [exe("可", 2), exe("能", 2)];
+    const a = await runOcr("", "ja");
+    const b = await runOcr("", "ja");
+    expect(a[0]!.line).not.toBe(b[0]!.line);
   });
 
   it("gives no word a line when a count is missing (an older win-ocr.exe)", async () => {
