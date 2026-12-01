@@ -333,6 +333,8 @@ A capture of the window itself rather than of the screen, retained for back-comp
 - `PW_RENDERFULLCONTENT` is the default flag (set `fullContent=false` for the legacy flag-0 mode when a GPU game / video window hangs PrintWindow).
 
 > Word-level Windows OCR (`Windows.Media.Ocr`) is reached through `screenshot`
+
+- `detail:'ocr'` (and the `ocrFallback` read) maps a WGC frame's words through the visible frame too. When that frame cannot be placed (unreadable, or the window moved between the capture and the read), the words go through the rect and `hints.warnings` says they may be off by the border, about 7 px at 100% scaling (internal #457; win2 found no such case on normal or maximised windows at 96 dpi).
 > itself — `detail="text"` with `ocrFallback="auto"` (default) fires OCR when UIA
 > is sparse/empty or the foreground is Chromium; `ocrFallback="always"` forces it.
 > The standalone `screenshot_ocr` / `get_screen_info` tools were absorbed during
