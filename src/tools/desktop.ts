@@ -96,7 +96,7 @@ export interface DesktopSeeInput {
   debug?: boolean;
 }
 
-/** Entity as returned to the LLM. Raw coordinates absent unless debug=true. */
+/** Entity as returned to the LLM. Raw coordinates absent unless debug=true or view="debug". */
 export interface EntityView {
   entityId: string;
   label?: string;

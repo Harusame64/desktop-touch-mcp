@@ -129,6 +129,7 @@ describe("DesktopFacade — desktop_see (game / chrome / terminal)", () => {
         expect(e.rect).toBeDefined();
       }
       const plain = await new DesktopFacade(provider).see({ target, view: "explore" });
+      expect(plain.entities.length).toBeGreaterThan(0);
       for (const e of plain.entities) {
         expect(e.rect).toBeUndefined();
       }
