@@ -21,7 +21,9 @@ OCR 品質の回帰を数えるための golden fixture。`tests/integration/ocr
 
    ```powershell
    $p = Join-Path $env:TEMP "dt-ocr-golden-profile"
-   & "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" `
+   $edge = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe" -ErrorAction SilentlyContinue).'(default)'
+   if (-not $edge) { $edge = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" }
+   & $edge `
      --guest --user-data-dir=$p --no-first-run --app="file:///$((Resolve-Path tests/fixtures/ocr/source.html) -replace '\\','/')" `
      --window-size=900,640
    ```
@@ -36,7 +38,10 @@ OCR 品質の回帰を数えるための golden fixture。`tests/integration/ocr
    ```
 
    `page.png` と `expected.json` が書かれる。読み方は SoM の道と同じ（native の前処理で ×2、語の結合）。
-   `known_correct` はそのとき読めたページの語（以後ひとつも落ちてはいけない）、`unread` はまだ読めない語（記録だけ）。
+   `known_correct` はそのとき読めたページの語（以後ひとつも落ちてはいけない。撮り直しで基準は増えるだけで、
+   前の基準の語が読めなくなっていれば書かずに止まる。始め直すときは `expected.json` を消す）、`unread` はまだ読めない語（記録だけ）。
+   語が「読めた」とは、まとめた語がその語そのもの（空白と後ろの件数 `(3)` は除く）であること。`全員に返信` は `返信` を読んだことにならない。
+   native の前処理（addon）が無い台では品質の検査は飛ばされる（基準を ×2 で読んでいるため）。
    品質の検査は、PNG が出来たあとに `RUN_OCR_GOLDEN=1` だけでもう一度走らせる（撮る回は PNG が無い状態で読み込まれるので飛ばされる）。
 
 3. 窓を閉じ、`$p` のフォルダを消す。
