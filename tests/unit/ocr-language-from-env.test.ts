@@ -115,11 +115,19 @@ describe("the OCR language from DESKTOP_TOUCH_OCR_LANG (internal #460)", () => {
     expect(detectOcrLanguage()).toBe(localePrimary);
   });
 
-  it("Norwegian 'no' read by Windows' 'nb' engine is kept", async () => {
+  it("Norwegian 'no' read by Windows' 'nb' engine is kept, and no fallback is warned (/code-review on #1106)", async () => {
     process.env[OCR_LANGUAGE_ENV] = "no-NO";
     exeOutput.value = '{"language":"nb-NO","words":[]}';
     await runOcr(PNG, detectOcrLanguage());
     expect(detectOcrLanguage()).toBe("no-NO");
+    expect(ocrLanguageWarning("no-NO")).toBeNull();
+  });
+
+  it("a well-formed tag Windows still refuses fails with an error naming the setting; nothing is dropped", async () => {
+    process.env[OCR_LANGUAGE_ENV] = "en-US";
+    exeOutput.value = '{"error":"The parameter is incorrect."}';
+    await expect(runOcr(PNG, detectOcrLanguage())).rejects.toThrow(/Windows OCR refused DESKTOP_TOUCH_OCR_LANG='en-US'/);
+    expect(detectOcrLanguage()).toBe("en-US");
   });
 
   it("extensions and variants are left out of the tag win-ocr is given", () => {

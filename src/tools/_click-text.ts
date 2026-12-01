@@ -83,8 +83,8 @@ export const REREAD_LIST_CAP = 10;
 export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: string, nth?: number): Promise<TextRead> {
   const lang = detectOcrLanguage();
   const read = await findWith(lang, hwnd, windowTitle, text, nth);
-  // The language the reads ended with: a DESKTOP_TOUCH_OCR_LANG tag Windows refused is dropped during the first
-  // read, which is then made with the locale's (win2 on #1106).
+  // The language the reads ended with: a DESKTOP_TOUCH_OCR_LANG tag whose pack is missing is dropped during the
+  // first read (it was read by another engine), and the reread asks the locale's (win2 on #1106).
   return { ...read, language: detectOcrLanguage() };
 }
 
@@ -94,7 +94,7 @@ async function findWith(lang: string, hwnd: bigint, windowTitle: string, text: s
   if (!nativeEngine?.preprocessImage || !first.som.origin) return first;
   let som2: SomPipelineResult;
   try {
-    // Asked again, not `lang`: the first read may have dropped a refused DESKTOP_TOUCH_OCR_LANG tag (win2 on #1106).
+    // Asked again, not `lang`: the first read may have dropped a DESKTOP_TOUCH_OCR_LANG tag with no pack (win2 on #1106).
     som2 = await runSomPipeline(windowTitle, hwnd, detectOcrLanguage(), 2, "aggressive");
   } catch (e) {
     return { ...first, rereadFailed: e instanceof Error ? e.message : String(e) };

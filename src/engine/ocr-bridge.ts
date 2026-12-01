@@ -393,7 +393,15 @@ export async function runOcr(pngBase64: string, language = detectOcrLanguage()):
   const parsed = JSON.parse(output) as {
     words?: OcrWord[]; error?: string; language?: unknown; textAngle?: unknown; imageWidth?: unknown; imageHeight?: unknown;
   };
-  if (parsed.error) throw new Error(parsed.error);
+  if (parsed.error) {
+    // A well-formed DESKTOP_TOUCH_OCR_LANG tag Windows still refuses: said, naming the setting, instead of a bare
+    // WinRT message. Nothing is dropped on an error — an error can be the image's too (/code-review on #1106).
+    const wanted = configuredOcrLanguage();
+    if (wanted !== undefined && wanted.toLowerCase() === language.toLowerCase()) {
+      throw new Error(`Windows OCR refused ${OCR_LANGUAGE_ENV}='${process.env[OCR_LANGUAGE_ENV]?.trim()}' (${parsed.error.trim()}): unset it, or set a language Windows OCR supports such as 'en-US'.`);
+    }
+    throw new Error(parsed.error);
+  }
   // Keyed case-blind; an exe that does not say clears the entry rather than leave another read's answer (agy on #961).
   if (typeof parsed.language === "string" && parsed.language !== "") {
     ocrEngineLanguage.set(language.toLowerCase(), parsed.language);
@@ -529,6 +537,12 @@ export function ocrLanguageUsed(requested: string): string | undefined {
 /** Macrolanguages Windows names by an individual language: Norwegian 'no' is served by the 'nb' engine. */
 const OCR_LANGUAGE_ALIASES: Record<string, string> = { no: "nb" };
 
+/** The two primary subtags differ only by an alias ('no' and 'nb'): the same engine, not a fallback (/code-review on #1106). */
+function aliasOnly(requested: string, used: string): boolean {
+  const p = (t: string) => t.toLowerCase().split("-")[0]!;
+  return p(requested) !== p(used) && (OCR_LANGUAGE_ALIASES[p(requested)] ?? p(requested)) === (OCR_LANGUAGE_ALIASES[p(used)] ?? p(used));
+}
+
 /**
  * The same language and script, regions aside, with the script each tag implies (`zh-TW` is Hant, `zh-Hans-CN` Hans;
  * `sr` is Cyrl): another region of the same language and script reads it, another script does not (/code-review on
@@ -573,15 +587,19 @@ function sameOcrLanguage(requested: string, used: string): boolean {
  */
 export function ocrLanguageWarning(requested: string): string | null {
   const used = ocrEngineLanguage.get(requested.toLowerCase());
-  if (used === undefined || sameOcrLanguage(requested, used)) {
+  if (used === undefined || (sameOcrLanguage(requested, used) || (sameLanguageAndScript(requested, used) && aliasOnly(requested, used)))) {
     // Read with the server's own language while DESKTOP_TOUCH_OCR_LANG is set but not in use, or asked for that tag
-    // and it was dropped during this read (Windows refused it: win2 on #1106): why (internal #460).
+    // and it was dropped during this read (its pack is missing: the read itself found it): why (internal #460).
     const asked = requested.toLowerCase();
     return asked === detectOcrLanguage().toLowerCase() || ocrLanguageMissing.has(asked) ? ocrLanguageConfigNotice() : null;
   }
-  return `ocr_language_fallback: no Windows OCR pack is installed for '${requested}', so the text was read ` +
+  // Read with another engine — and, when the server's language was asked for while the setting is not in use, why
+  // that was the language asked for.
+  const notice = requested.toLowerCase() === detectOcrLanguage().toLowerCase() ? ocrLanguageConfigNotice() : null;
+  const fallback = `ocr_language_fallback: no Windows OCR pack is installed for '${requested}', so the text was read ` +
     `with the '${used}' engine and may be misread. The user can add the pack in Settings > Time & language > ` +
     `Language & region > the language's options > Optical character recognition.`;
+  return notice !== null ? `${fallback} ${notice}` : fallback;
 }
 
 /** Test seam: forget what win-ocr reported. */
