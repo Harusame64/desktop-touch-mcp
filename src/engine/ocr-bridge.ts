@@ -301,7 +301,8 @@ export function detectOcrLanguage(): string {
 
 /**
  * Run Windows.Media.Ocr on a PNG image (provided as base64).
- * Returns words with bounding boxes in IMAGE-LOCAL coordinates.
+ * Returns `{ words, deskew? }`: the words with bounding boxes in IMAGE-LOCAL coordinates (the engine's deskewed frame),
+ * and the engine's deskew beside them when it turned the image.
  */
 export async function runOcr(pngBase64: string, language = detectOcrLanguage()): Promise<OcrRead> {
   if (!existsSync(EXE_PATH)) {
@@ -319,14 +320,14 @@ export async function runOcr(pngBase64: string, language = detectOcrLanguage()):
   // Keyed case-blind; an exe that does not say clears the entry rather than leave another read's answer (agy on #961).
   if (typeof parsed.language === "string" && parsed.language !== "") ocrEngineLanguage.set(language.toLowerCase(), parsed.language);
   else ocrEngineLanguage.delete(language.toLowerCase());
-  const words: OcrRead = withEngineLines(parsed.words ?? []);
+  const words = withEngineLines(parsed.words ?? []);
   // An older win-ocr.exe sends no angle, and a straight read needs no turn: the rects are used as they are.
   const size = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
   if (typeof parsed.textAngle === "number" && Number.isFinite(parsed.textAngle) && parsed.textAngle !== 0
       && size(parsed.imageWidth) && size(parsed.imageHeight)) {
-    words.deskew = { textAngle: parsed.textAngle, imageWidth: parsed.imageWidth, imageHeight: parsed.imageHeight };
+    return { words, deskew: { textAngle: parsed.textAngle, imageWidth: parsed.imageWidth, imageHeight: parsed.imageHeight } };
   }
-  return words;
+  return { words };
 }
 
 /**
@@ -358,11 +359,13 @@ let nextEngineLine = 0;
 export interface OcrDeskew { textAngle: number; imageWidth: number; imageHeight: number }
 
 /**
- * runOcr's words, in the engine's deskewed frame as win-ocr.exe gives them, with the deskew when the engine turned
- * the image. Words are scaled and merged in that frame, where the engine's rows are level, and only the merged rects
- * are turned back onto the ink (`undoTextAngle`).
+ * runOcr's words, in the engine's deskewed frame as win-ocr.exe gives them, with the deskew beside them when the
+ * engine turned the image. Words are scaled and merged in that frame, where the engine's rows are level, and only the
+ * merged rects are turned back onto the ink (`undoTextAngle`). A field beside the words, not a property on the array:
+ * a copy of the array (map, filter, spread) dropped it silently, and the 10–30 px click offset came back with no type
+ * error (internal #444).
  */
-export type OcrRead = OcrWord[] & { deskew?: OcrDeskew };
+export interface OcrRead { words: OcrWord[]; deskew?: OcrDeskew }
 
 /** How image-local OCR coordinates were mapped onto the words' coordinates: out = offset + image · scale. */
 export interface OcrImageMap { scaleX: number; scaleY: number; offsetX: number; offsetY: number }
@@ -513,7 +516,7 @@ export async function recognizeWindowByHwnd(
   const scaleX = frame.width / captured.width;
   const scaleY = frame.height / captured.height;
 
-  const rawWords = await runOcr(captured.base64, language);
+  const { words: rawWords, deskew } = await runOcr(captured.base64, language);
 
   // Convert image-local coords → window-local screen coords
   const scaledWords: OcrWord[] = rawWords.map((w) => ({
@@ -528,7 +531,7 @@ export async function recognizeWindowByHwnd(
 
   // Merge adjacent characters that Windows OCR split into individual words, in the engine's frame; then turn the
   // merged rects back onto the ink.
-  const words = undoTextAngle(mergeNearbyWords(scaledWords), rawWords.deskew, { scaleX, scaleY, offsetX: 0, offsetY: 0 });
+  const words = undoTextAngle(mergeNearbyWords(scaledWords), deskew, { scaleX, scaleY, offsetX: 0, offsetY: 0 });
   return { words, origin };
 }
 
@@ -1128,7 +1131,7 @@ export async function runSomPipeline(
     .toBuffer();
 
   const _tOcrStart = performance.now();
-  const rawWords = await runOcr(pngBuffer.toString("base64"), ocrLang);
+  const { words: rawWords, deskew } = await runOcr(pngBuffer.toString("base64"), ocrLang);
   console.error(`[SoM] win-ocr: ${(performance.now() - _tOcrStart).toFixed(1)}ms  (${rawWords.length} words)`);
 
   // ── Scale OCR coords back to original image space (÷ effectiveScale) ────────
@@ -1161,7 +1164,7 @@ export async function runSomPipeline(
   // Words are already screen-absolute at this point; dictionary rects must match.
   const _tClsStart = performance.now();
   // Merged in the engine's frame, then turned back onto the ink, before the dictionary snap and the element pass.
-  const merged  = undoTextAngle(mergeNearbyWords(screenWords), rawWords.deskew, {
+  const merged  = undoTextAngle(mergeNearbyWords(screenWords), deskew, {
     scaleX: 1 / effectiveScale, scaleY: 1 / effectiveScale, offsetX: origin.x, offsetY: origin.y,
   });
   const snapped = dictionary.length > 0 ? snapToDictionary(merged, dictionary) : merged;

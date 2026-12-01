@@ -45,7 +45,7 @@ describe("OCR names the language that read (internal #357)", () => {
 
   it("warns when 'en' was read with the 'ja' engine", async () => {
     exeOutput.value = '{"language":"ja","words":[{"text":"Lorem","bbox":{"x":0,"y":0,"width":10,"height":10}}]}';
-    const words = await runOcr(PNG, "en");
+    const { words } = await runOcr(PNG, "en");
     expect(words).toHaveLength(1);
     expect(ocrLanguageUsed("en")).toBe("ja");
     const w = ocrLanguageWarning("en");

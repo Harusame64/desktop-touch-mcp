@@ -1589,7 +1589,7 @@ export const screenshotOcrHandler = async ({
         }
       : null;
 
-    const rawWords = await runOcr(captured.base64, language);
+    const { words: rawWords, deskew } = await runOcr(captured.base64, language);
     const languageWarning = ocrLanguageWarning(language); // internal #357
     if (languageWarning !== null) ocrWarnings.push(languageWarning);
 
@@ -1604,7 +1604,7 @@ export const screenshotOcrHandler = async ({
       },
     }));
     // Merged in the engine's frame, then turned back onto the ink (#1070).
-    const merged = undoTextAngle(mergeNearbyWords(scaledWords), rawWords.deskew, {
+    const merged = undoTextAngle(mergeNearbyWords(scaledWords), deskew, {
       scaleX, scaleY, offsetX: origin.x, offsetY: origin.y,
     });
 
