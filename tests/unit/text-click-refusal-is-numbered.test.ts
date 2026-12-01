@@ -358,15 +358,29 @@ describe("a text the first read misses is read once more with the aggressive pre
     expect(texts(r)).toEqual(["QVOK dialog", "Save the changes?"]);
   });
 
-  it("does not click a match only the second read has when the OCR is unsure of it; lists it in near with its number", async () => {
+  it("does not use the second read when the window changed size between the reads (/code-review on #1104)", async () => {
     mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
-      ? som([el("OK", 330, 330, 0.3)])
+      ? { ...aggressive(), windowRect: { ...RECT, height: RECT.height + 40 } }
       : auto()));
     const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" }));
     expect(mockClick).not.toHaveBeenCalled();
-    expect(r.code).toBe("TextNotFound");
-    expect(r.context.near.map((c: { text: string; element: number }) => c.text)).toEqual(["OK"]);
-    expect(r.context.near[0].element).toEqual(expect.any(Number));
+    expect(r.context.reread).toBeUndefined();
+  });
+
+  it("does not read again a window the first read could not place", async () => {
+    mockSom.mockImplementation(async () => ({ ...auto(), origin: undefined }));
+    await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" });
+    expect(mockSom.mock.calls.map(policyOf)).toEqual(["auto"]);
+  });
+
+  it("clicks a one-character caption only the second read has, with the warning (no confidence gate)", async () => {
+    mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
+      ? som([el("X", 560, 215, 0.48)])
+      : auto()));
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "X" }));
+    expect(r.ok).toBe(true);
+    expect(mockMove).toHaveBeenCalledWith(560, 215, 0);
+    expect(r.clickedText.reread).toBe("aggressive");
   });
 
   it("caps the list at 50 even when the second read adds more (/code-review on #1104)", async () => {
