@@ -7,7 +7,8 @@ import { describe, it, expect, vi } from "vitest";
 import { EventEmitter } from "node:events";
 
 const rect = { x: 0, y: 0, width: 314, height: 68 };
-const visible = { x: 7, y: 0, width: 300, height: 61 };
+// 7 px in on the left and, for this test, 6 px down from the top, so both axes are checked.
+const visible = { x: 7, y: 6, width: 300, height: 61 };
 
 vi.mock("../../src/engine/win32.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../src/engine/win32.js")>();
@@ -49,7 +50,8 @@ vi.mock("node:child_process", async (importOriginal) => {
         write: () => true,
         end: () => {
           queueMicrotask(() => {
-            // At 1.5×: image x 21..30 → screen 21..27 (frame x 7 + 14..20), centre x 24; centre y 25.
+            // At 1.5×: image x 21..30 → screen 21..27 (frame x 7 + 14..20), centre x 24; image y 30..45 → screen 26..36
+            // (frame y 6 + 20..30), centre y 31.
             const out = { language: "ja", words: [{ text: "OK", bbox: { x: 21, y: 30, width: 9, height: 15 }, lineWordCount: 1, lineCharCount: 2 }] };
             child.stdout.emit("data", Buffer.from(JSON.stringify(out), "utf8"));
             child.emit("close", 0);
@@ -72,13 +74,20 @@ const wordsOf = async (region: { x: number; y: number; width: number; height: nu
 describe("screenshot(detail:'ocr') sub-region on a WGC window", () => {
   it("keeps a word inside the sub-region measured from the visible frame", async () => {
     // Frame-relative 0..20 → screen 7..27: the word's centre (24) is inside. From the rect it would be 0..20: outside.
-    const words = await wordsOf({ x: 0, y: 0, width: 20, height: 61 });
+    const words = await wordsOf({ x: 0, y: 0, width: 20, height: 55 });
     expect(words.map((w) => w.text)).toEqual(["OK"]);
     expect(words[0]!.clickAt.x).toBe(24);
   });
 
+  it("on the y axis too: kept by a band measured from the frame's top, dropped by one that only the rect's would hold", async () => {
+    // Frame-relative 20..30 → screen 26..36: the centre (31) is inside. From the rect (20..30) it would be outside.
+    expect((await wordsOf({ x: 0, y: 20, width: 300, height: 10 })).map((w) => w.text)).toEqual(["OK"]);
+    // Frame-relative 26..40 → screen 32..46: outside. From the rect (26..40) it would be inside.
+    expect(await wordsOf({ x: 0, y: 26, width: 300, height: 14 })).toEqual([]);
+  });
+
   it("drops a word outside it", async () => {
     // Frame-relative 20..40 → screen 27..47: the centre (24) is outside. From the rect (20..40) it would be inside.
-    expect(await wordsOf({ x: 20, y: 0, width: 20, height: 61 })).toEqual([]);
+    expect(await wordsOf({ x: 20, y: 0, width: 20, height: 55 })).toEqual([]);
   });
 });

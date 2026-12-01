@@ -62,8 +62,8 @@ export const screenshotSchema = {
     .describe("Capture a specific monitor (0 = primary). Use desktop_state({includeScreen:true}) to list displays."),
   region: z
     .object({
-      x: z.coerce.number().describe("Left edge. Without windowTitle: virtual screen coordinates. With windowTitle: window-local coordinates (0 = window left edge)."),
-      y: z.coerce.number().describe("Top edge. Without windowTitle: virtual screen coordinates. With windowTitle: window-local coordinates (0 = window top edge)."),
+      x: z.coerce.number().describe("Left edge. Without windowTitle: virtual screen coordinates. With windowTitle: window-local coordinates from the origin the reply reports (0 = its left edge)."),
+      y: z.coerce.number().describe("Top edge. Without windowTitle: virtual screen coordinates. With windowTitle: window-local coordinates from the origin the reply reports (0 = its top edge)."),
       width: z.coerce.number().positive(),
       height: z.coerce.number().positive(),
     })
@@ -71,7 +71,7 @@ export const screenshotSchema = {
     .describe(
       "Capture only this sub-region. " +
       "Without windowTitle: virtual screen coordinates. " +
-      "With windowTitle: window-local coordinates — useful to exclude browser chrome (tabs/address bar). " +
+      "With windowTitle: window-local coordinates from the origin the reply reports — useful to exclude browser chrome (tabs/address bar). " +
       "Example: windowTitle='Chrome', region={x:0, y:120, width:1920, height:900} skips the 120px browser chrome."
     ),
   maxDimension: z
@@ -198,7 +198,7 @@ export const screenshotOcrSchema = {
       height: z.coerce.number().positive(),
     })
     .optional()
-    .describe("Optional sub-region in window-local coordinates"),
+    .describe("Optional sub-region in window-local coordinates, from the origin the reply reports"),
 };
 
 export const screenshotBgSchema = {
@@ -1576,8 +1576,9 @@ export const screenshotOcrHandler = async ({
     const scaleX = frame.width / captured.width;
     const scaleY = frame.height / captured.height;
 
-    // If a sub-region was requested, restrict which words survive later. It is relative to the frame the words map
-    // through (the visible frame on WGC, as the image roads crop), not the rect ~7 px outside it (internal #443).
+    // If a sub-region was requested, restrict which words survive later. It is relative to the origin this reply reports
+    // — the frame the words map through (the visible frame on WGC), not the rect ~7 px outside it (internal #443) —
+    // as an image road's region is relative to the origin it reports.
     const subRegionFilter = subRegion
       ? {
           x: frame.x + subRegion.x,
