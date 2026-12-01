@@ -470,7 +470,11 @@ const AT_POINT_ANNOTATED =
 export const CLICK_TEXT_TEXT =
   "Click the label with this text, read now on the window (windowTitle or hwnd is required) by OCR: for windows UI " +
   "Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole " +
-  "label must match, ignoring width, case and spaces, with every kind of dash taken as '-': 'Start' does not match 'Press Start to begin'. Nothing " +
+  "label must match, ignoring width, case and spaces, with every kind of dash taken as '-': 'Start' does not match 'Press Start to begin'. When " +
+  "no label reads it, the window is read once more with a stronger preprocess for small captions (a few hundred ms more " +
+  "on a dialog, more on a large window at high DPI). That read only adds labels where the first saw nothing, and is " +
+  "never clicked from: a label it found reading the text is refused and listed first in context.near " +
+  "(rereadMatched), to click by its number. Nothing " +
   "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: each " +
   "label's element number, text, clickAt, region and OCR confidence; context.near: labels equal but for the OCR's " +
   "o/0, l/1/i, or for a Japanese access key such as 'ヘルプ(H)'). When several match, nothing is clicked and " +
@@ -726,7 +730,13 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
   const next = captureId !== undefined
     ? ` To click one of them by its number, call mouse_click({captureId: "${captureId}", element: N}).`
     : "";
-  const withCapture = captureId !== undefined ? { captureId } : {};
+  const withCapture = {
+    ...(captureId !== undefined && { captureId }),
+    ...(read.reread && { reread: "aggressive" as const }),
+    ...(read.rereadFailed !== undefined && { rereadFailed: read.rereadFailed }),
+    ...(read.rereadMatched && { rereadMatched: true }),
+    ...(read.rereadUnlisted !== undefined && { rereadUnlisted: `${read.rereadUnlisted} more label(s) the second read found are not listed` }),
+  };
   // Every label read, also when several matched: which "OK" is the one under "Printer" is told by the labels around
   // it. With matches alone, the caller asked for a text that is not there to get them (win2 on #1100: 6 of 6 runs).
   const all = (near: TextCandidate[]) => {
@@ -752,10 +762,25 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
     ...(cs.length > TEXT_LIST_CAP && { cut: `${cs.length - TEXT_LIST_CAP} more not listed` }),
   });
   if (found.kind === "none") {
-    const readList = listed(found.read);
+    // Past the cap, the labels a second read added are kept: they are why it was made (/code-review on #1104).
+    const only = read.rereadOnly;
+    const readList = only && found.read.length > TEXT_LIST_CAP
+      ? (() => {
+        // At most a fifth of the list: the second read's extra labels are often texture (/code-review on #1104).
+        const isAdded = (c: TextCandidate) => c.element !== undefined && only.has(c.element);
+        // The added labels near names first (they are why the read was made), then others, at most a fifth of the list.
+        const named = new Set(found.near.map((c) => c.element));
+        const addedAll = found.read.filter(isAdded);
+        const added = [...addedAll.filter((c) => named.has(c.element)), ...addedAll.filter((c) => !named.has(c.element))]
+          .slice(0, Math.min(TEXT_LIST_CAP, Math.max(Math.floor(TEXT_LIST_CAP / 5), addedAll.filter((c) => named.has(c.element)).length)));
+        const rest = found.read.filter((c) => !isAdded(c)).slice(0, Math.max(0, TEXT_LIST_CAP - added.length));
+        const keep = new Set([...rest, ...added]);
+        return { list: found.read.filter((c) => keep.has(c)).map(brief), cut: `${found.read.length - keep.size} more not listed` };
+      })()
+      : listed(found.read);
     const near = listed(found.near);
     return failWith(
-      new Error(`TextNotFound: no label on ${where} reads ${JSON.stringify(text)} as a whole (${found.read.length} label(s) read${found.near.length > 0 ? `; ${found.near.length} near, in context.near` : ""}). Nothing was clicked.${next}`),
+      new Error(`TextNotFound: no label on ${where} reads ${JSON.stringify(text)} as a whole (${found.read.length} label(s) read${found.near.length > 0 ? `; ${found.near.length} near, in context.near` : ""}). Nothing was clicked.${read.rereadMatched ? ` A second, stronger read found a label reading it where the first saw nothing: context.near[0]${captureId === undefined ? " (no capture was saved: click its clickAt with x/y)" : ""}.` : ""}${next}`),
       "mouse_click",
       {
         text, hwnd: String(win.hwnd), ...withCapture, read: readList.list, ...(readList.cut && { readCut: readList.cut }),

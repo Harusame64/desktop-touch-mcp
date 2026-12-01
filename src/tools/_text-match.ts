@@ -139,7 +139,7 @@ export function matchText(elements: SomElement[], text: string, nth?: number): T
  * of one label are a space apart (~0.3 of a line). Spans closer than this stay one label, so "Start" in "Press Start
  * to begin" stays unmatched even when the OCR left wide gaps between its words (codex on #1087).
  */
-const SEPARATE_CONTROL_GAP = 1.5;
+export const SEPARATE_CONTROL_GAP = 1.5;
 
 type Span = NonNullable<SomPipelineResult["spans"]>[number];
 
@@ -218,7 +218,7 @@ function groupsOf(own: Span[]): Array<Pick<SomElement, "text" | "clickAt" | "reg
   });
 }
 
-function inReadingOrder(labels: SomElement[]): SomElement[] {
+export function inReadingOrder(labels: SomElement[]): SomElement[] {
   const byY = [...labels].sort((a, b) => a.clickAt.y - b.clickAt.y);
   const rows: SomElement[][] = [];
   for (const l of byY) {
