@@ -20,14 +20,30 @@ export interface TextRead {
    */
   labels: SomElement[];
   som: SomPipelineResult;
+  /** The read was made again with the aggressive preprocess, because the first one found no label reading the text. */
+  reread?: true;
 }
 
-/** Read `hwnd`'s window now and find `text` on it. */
-export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: string, nth?: number): Promise<TextRead> {
-  const som = await runSomPipeline(windowTitle, hwnd, detectOcrLanguage());
+function readOf(som: SomPipelineResult, text: string, nth?: number): TextRead {
   let next = som.elements.reduce((m, el) => Math.max(m, el.id), 0);
   const labels = labelsOf(som).map((l) => (l.id > 0 ? l : { ...l, id: ++next }));
   return { found: matchText(labels, text, nth), labels, som };
+}
+
+/**
+ * Read `hwnd`'s window now and find `text` on it. When no label reads it, read once more with the aggressive
+ * preprocess (adaptive binarisation): small captions — a WinForms dialog's 9 px OK / Cancel — are read only so
+ * (internal #451, win2: ja auto and en-US on every road missed them; ja aggressive read "OK" and "Oancel"). The second
+ * read is inside this call, not a round trip for the caller. Its result is used when it finds the text; otherwise the
+ * read with more labels is listed, so a caption read only by the second is in the refusal's numbered list.
+ */
+export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: string, nth?: number): Promise<TextRead> {
+  const lang = detectOcrLanguage();
+  const first = readOf(await runSomPipeline(windowTitle, hwnd, lang), text, nth);
+  if (first.found.kind !== "none") return first;
+  const again = readOf(await runSomPipeline(windowTitle, hwnd, lang, 2, "aggressive"), text, nth);
+  if (again.found.kind !== "none" || again.labels.length > first.labels.length) return { ...again, reread: true };
+  return first;
 }
 
 /**

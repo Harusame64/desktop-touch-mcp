@@ -470,7 +470,9 @@ const AT_POINT_ANNOTATED =
 export const CLICK_TEXT_TEXT =
   "Click the label with this text, read now on the window (windowTitle or hwnd is required) by OCR: for windows UI " +
   "Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole " +
-  "label must match, ignoring width, case and spaces, with every kind of dash taken as '-': 'Start' does not match 'Press Start to begin'. Nothing " +
+  "label must match, ignoring width, case and spaces, with every kind of dash taken as '-': 'Start' does not match 'Press Start to begin'. When " +
+  "no label reads it, the window is read once more with a stronger preprocess for small captions (reread:'aggressive' " +
+  "in clickedText or context). Nothing " +
   "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: each " +
   "label's element number, text, clickAt, region and OCR confidence; context.near: labels equal but for the OCR's " +
   "o/0, l/1/i, or for a Japanese access key such as 'ヘルプ(H)'). When several match, nothing is clicked and " +
@@ -726,7 +728,7 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
   const next = captureId !== undefined
     ? ` To click one of them by its number, call mouse_click({captureId: "${captureId}", element: N}).`
     : "";
-  const withCapture = captureId !== undefined ? { captureId } : {};
+  const withCapture = { ...(captureId !== undefined && { captureId }), ...(read.reread && { reread: "aggressive" as const }) };
   // Every label read, also when several matched: which "OK" is the one under "Printer" is told by the labels around
   // it. With matches alone, the caller asked for a text that is not there to get them (win2 on #1100: 6 of 6 runs).
   const all = (near: TextCandidate[]) => {
@@ -886,7 +888,7 @@ export const mouseClickHandler = async ({
     const effectiveTitle = fromCapture?.title ?? resolvedWin?.title ?? windowTitle;
 
     // Public #1068 / #1070: the label with this text, read now on that window.
-    let byText: { text: string; read: string; nth: number; of: number } | undefined;
+    let byText: { text: string; read: string; nth: number; of: number; reread?: "aggressive" } | undefined;
     let textPinned: bigint | undefined;
     const textWarnings: string[] = [];
     if (text !== undefined) {
@@ -912,7 +914,7 @@ export const mouseClickHandler = async ({
       const found = read.found;
       if (found.kind !== "one") return textNotClicked(found, text, win, read);
       x = found.target.clickAt.x; y = found.target.clickAt.y;
-      byText = { text, read: found.target.text, nth: found.nth, of: found.of };
+      byText = { text, read: found.target.text, nth: found.nth, of: found.of, ...(read.reread && { reread: "aggressive" as const }) };
       textPinned = win.hwnd;
       // Case and width are folded (the OCR varies on them), so "START" can click a label read "Start": said, so a caller
       // who meant another label that reads differently (a pixel-font START read "STRRT") can tell (win2 on #1087).
