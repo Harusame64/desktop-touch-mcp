@@ -96,7 +96,7 @@ export interface DesktopSeeInput {
   debug?: boolean;
 }
 
-/** Entity as returned to the LLM. Raw coordinates absent unless debug=true. */
+/** Entity as returned to the LLM. Raw coordinates absent unless debug=true or view="debug". */
 export interface EntityView {
   entityId: string;
   label?: string;
@@ -599,7 +599,7 @@ function resolveTargetHwnd(
  * generation counter and LeaseStore. Leases from window A are never invalidated by
  * a `see()` call targeting window B.
  *
- * Raw coordinates are excluded from LLM responses unless `debug: true`.
+ * Raw coordinates are excluded from LLM responses unless `debug: true` or `view: "debug"`.
  */
 export class DesktopFacade {
   private readonly registry: SessionRegistry;
@@ -875,7 +875,9 @@ export class DesktopFacade {
         primaryAction: primaryActionFrom(e),
         lease,
       };
-      if (input.debug) view.rect = e.rect;
+      // The schema promises raw rects for view:"debug" as well as for `debug: true`. Two OCR labels
+      // that read the same ("OK" under "Printer", "OK" under "Scanner") differ only by position.
+      if (input.debug || input.view === "debug") view.rect = e.rect;
       return view;
     });
 
