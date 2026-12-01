@@ -471,8 +471,8 @@ export const CLICK_TEXT_TEXT =
   "Click the label with this text, read now on the window (windowTitle or hwnd is required) by OCR: for windows UI " +
   "Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole " +
   "label must match, ignoring width, case and spaces, with every kind of dash taken as '-': 'Start' does not match 'Press Start to begin'. When " +
-  "no label reads it, the window is read once more with a stronger preprocess for small captions (reread:'aggressive' " +
-  "in clickedText or context). Nothing " +
+  "no label reads it, the window is read once more with a stronger preprocess for small captions, and the labels only " +
+  "that read finds are added (reread:'aggressive' in context, or in clickedText when the clicked label is one). Nothing " +
   "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: each " +
   "label's element number, text, clickAt, region and OCR confidence; context.near: labels equal but for the OCR's " +
   "o/0, l/1/i, or for a Japanese access key such as 'ヘルプ(H)'). When several match, nothing is clicked and " +
@@ -914,7 +914,13 @@ export const mouseClickHandler = async ({
       const found = read.found;
       if (found.kind !== "one") return textNotClicked(found, text, win, read);
       x = found.target.clickAt.x; y = found.target.clickAt.y;
-      byText = { text, read: found.target.text, nth: found.nth, of: found.of, ...(read.reread && { reread: "aggressive" as const }) };
+      const fromReread = found.target.element !== undefined && read.rereadOnly?.has(found.target.element) === true;
+      byText = { text, read: found.target.text, nth: found.nth, of: found.of, ...(fromReread && { reread: "aggressive" as const }) };
+      // Adaptive binarisation can make a short label out of texture: said, with how sure the OCR was (/code-review on #1104).
+      if (fromReread) {
+        const c = found.target.confidence;
+        textWarnings.push(`The label was read only on a second, stronger read of the window${c !== undefined ? ` (OCR confidence ${Math.round(c * 100) / 100})` : ""}: check that the click hit the control you meant.`);
+      }
       textPinned = win.hwnd;
       // Case and width are folded (the OCR varies on them), so "START" can click a label read "Start": said, so a caller
       // who meant another label that reads differently (a pixel-font START read "STRRT") can tell (win2 on #1087).

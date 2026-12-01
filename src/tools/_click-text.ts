@@ -3,6 +3,7 @@
  * `_text-match.ts`.
  */
 import { runSomPipeline, detectOcrLanguage, type SomElement, type SomPipelineResult } from "../engine/ocr-bridge.js";
+import { nativeEngine } from "../engine/native-engine.js";
 import { persistCapture } from "../engine/screenshot-cache.js";
 import { pngDimensions } from "./screenshot-response.js";
 import { windowIdentityFor } from "./_capture-space.js";
@@ -20,30 +21,54 @@ export interface TextRead {
    */
   labels: SomElement[];
   som: SomPipelineResult;
-  /** The read was made again with the aggressive preprocess, because the first one found no label reading the text. */
+  /** The window was read again with the aggressive preprocess, and that read added labels (the first found none to click). */
   reread?: true;
+  /** The numbers of the labels only the second read has. */
+  rereadOnly?: ReadonlySet<number>;
+}
+
+function numbered(som: SomPipelineResult): SomElement[] {
+  let next = som.elements.reduce((m, el) => Math.max(m, el.id), 0);
+  return labelsOf(som).map((l) => (l.id > 0 ? l : { ...l, id: ++next }));
 }
 
 function readOf(som: SomPipelineResult, text: string, nth?: number): TextRead {
-  let next = som.elements.reduce((m, el) => Math.max(m, el.id), 0);
-  const labels = labelsOf(som).map((l) => (l.id > 0 ? l : { ...l, id: ++next }));
+  const labels = numbered(som);
   return { found: matchText(labels, text, nth), labels, som };
 }
 
+const inside = (p: { x: number; y: number }, r: SomElement["region"]) =>
+  p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
+
 /**
- * Read `hwnd`'s window now and find `text` on it. When no label reads it, read once more with the aggressive
- * preprocess (adaptive binarisation): small captions — a WinForms dialog's 9 px OK / Cancel — are read only so
- * (internal #451, win2: ja auto and en-US on every road missed them; ja aggressive read "OK" and "Oancel"). The second
- * read is inside this call, not a round trip for the caller. Its result is used when it finds the text; otherwise the
- * read with more labels is listed, so a caption read only by the second is in the refusal's numbered list.
+ * Read `hwnd`'s window now and find `text` on it. When the first read finds no label to click (none reads it, or
+ * fewer than nth), read once more with the aggressive preprocess (adaptive binarisation): small captions — a WinForms
+ * dialog's 9 px OK / Cancel — are read only so (internal #451, win2: ja auto and en-US on every road missed them; ja
+ * aggressive read "OK" and "Oancel"). The second read is inside this call, not a round trip for the caller.
+ *
+ * The first read stays the base (/code-review on #1104: adaptive binarisation also splits clean captions and turns
+ * texture into labels). The second adds only the labels whose centre lies in no label of the first, numbered after
+ * the first's; the text is matched again on the union, so the first read's near candidates are kept. Skipped without
+ * the native preprocess (no binarisation: the same read twice), and a second read that fails leaves the first.
  */
 export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: string, nth?: number): Promise<TextRead> {
   const lang = detectOcrLanguage();
   const first = readOf(await runSomPipeline(windowTitle, hwnd, lang), text, nth);
-  if (first.found.kind !== "none") return first;
-  const again = readOf(await runSomPipeline(windowTitle, hwnd, lang, 2, "aggressive"), text, nth);
-  if (again.found.kind !== "none" || again.labels.length > first.labels.length) return { ...again, reread: true };
-  return first;
+  if (first.found.kind === "one" || first.found.kind === "several") return first;
+  if (!nativeEngine?.preprocessImage) return first;
+  let second: SomPipelineResult;
+  try {
+    second = await runSomPipeline(windowTitle, hwnd, lang, 2, "aggressive");
+  } catch {
+    return first;
+  }
+  let next = first.labels.reduce((m, l) => Math.max(m, l.id), 0);
+  const added = numbered(second)
+    .filter((l) => !first.labels.some((f) => inside(l.clickAt, f.region)))
+    .map((l) => ({ ...l, id: ++next }));
+  if (added.length === 0) return first;
+  const labels = [...first.labels, ...added];
+  return { found: matchText(labels, text, nth), labels, som: first.som, reread: true, rereadOnly: new Set(added.map((l) => l.id)) };
 }
 
 /**
