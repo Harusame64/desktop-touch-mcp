@@ -2,7 +2,7 @@
  * Internal #452: the engine reads a menu bar as one line (WinForms ファイル(F) 編集(E) — win2's x452 reads, 3/3 on both
  * roads), and the merge joined the items by horizontal gap: the SoM element pass (35 px) made "ファイル(F)編実(印" with
  * its centre in the gap between them, and Ruffle's bar joined ファイル·表示 at the 12 px floor of the word pass.
- * Between CJK words the merge now takes at most 0.6 × the taller word's height. The geometry below is win2's, in
+ * At a Japanese boundary the merge now takes at most 0.7 × the engine line's height. The geometry below is win2's, in
  * screen px (internal dev/bench-ocr-click x452-menu, main 0a91c4f8, 96 dpi).
  */
 import { describe, it, expect } from "vitest";
@@ -16,6 +16,16 @@ describe("menu items on one engine line stay apart", () => {
     const words = [w("ファイル(F)", 324, 47, 13), w("編実(印", 391, 38, 13), w("表示(Ⅵ", 448, 39, 13, 1), w("ヘルプ(H)", 507, 45, 13, 2)];
     const texts = clusterOcrWords(words).map((e) => e.text);
     expect(texts).toEqual(["ファイル(F)", "編実(印", "表示(Ⅵ", "ヘルプ(H)"]);
+  });
+
+  it("WinForms: an item whose access key is misread (表示(Ⅵ) stays apart from the next on the same line (/code-review on #1099)", () => {
+    const words = [w("表示(Ⅵ", 448, 39, 13), w("ヘルプ(H)", 507, 45, 13), w("編集(E]", 572, 40, 13)];
+    expect(clusterOcrWords(words).map((e) => e.text)).toEqual(["表示(Ⅵ", "ヘルプ(H)", "編集(E]"]);
+  });
+
+  it("a Han character outside the BMP is CJK too (𠮷)", () => {
+    const words = [w("山𠮷", 100, 26, 13), w("設定", 146, 26, 13)];
+    expect(clusterOcrWords(words).map((e) => e.text)).toEqual(["山𠮷", "設定"]);
   });
 
   it("Ruffle: ファイル 表示 操作 ブックマーク, 12–13 px apart, are four words and four elements", () => {
@@ -34,6 +44,11 @@ describe("labels and sentences the merge joined before still join", () => {
   it("a CJK label's glyphs (スタート, widest inner gap 3.5 px)", () => {
     const words = [w("ス", 100, 11, 12), w("タ", 112.5, 11, 12), w("ー", 127, 11, 2, 0, 35), w("ト", 139, 9, 12)];
     expect(mergeNearbyWords(words).map((m) => m.text)).toEqual(["スタート"]);
+  });
+
+  it("a word whose glyphs have short ink (一ヶ月: 一 2 px, ヶ 6 px tall, 4 px apart) on a 13 px line (/code-review on #1099)", () => {
+    const words = [w("一", 100, 12, 2, 0, 36), w("ヶ", 116, 7, 6, 0, 33), w("月", 125, 12, 13)];
+    expect(mergeNearbyWords(words).map((m) => m.text)).toEqual(["一ヶ月"]);
   });
 
   it("a Japanese sentence across its comma (、·修, 5 px)", () => {
