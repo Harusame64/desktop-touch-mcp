@@ -470,7 +470,7 @@ export const CLICK_TEXT_TEXT =
   "Click the label with this text, read now on the window (windowTitle or hwnd is required) by OCR: for windows UI " +
   "Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole " +
   "label must match, ignoring width, case and spaces, with every kind of dash taken as '-', and a Japanese label's access key " +
-  "('ヘルプ' matches 'ヘルプ(H)'): 'Start' does not match 'Press Start to begin'. Nothing " +
+  "when no label reads the text as written ('ヘルプ' matches 'ヘルプ(H)'): 'Start' does not match 'Press Start to begin'. Nothing " +
   "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: text " +
   "and clickAt; context.near: labels equal but for the OCR's o/0, l/1/i); call again with one of those texts. When several match, nothing is clicked " +
   "and context.matches lists them; pass nth. Not with x/y, captureId, origin or fixId.";

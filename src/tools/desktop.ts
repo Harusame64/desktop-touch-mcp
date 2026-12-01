@@ -1,4 +1,4 @@
-import { foldLabel, foldConfusable } from "./_text-match.js";
+import { foldConfusable, wholeLabelMatch, nearLabelMatch } from "./_text-match.js";
 import { randomUUID } from "node:crypto";
 import type { Rect, UiEntityCandidate } from "../engine/vision-gpu/types.js";
 import type {
@@ -52,7 +52,8 @@ function isOcrEntity(e: UiEntity): boolean {
  * A label read by OCR, matched more loosely than mouse_click({text}) clicks (public #1087): a substring after folding
  * width, case, spaces, dashes, and the OCR's o/0, l/1/i and ー/・, so "S t a r t" and "Ｓｔａｒｔ" are found by "Start"
  * and "St0p" by "Stop". Listing only: the caller picks from the list and acts by lease, so a looser match here clicks
- * nothing on its own. mouse_click({text}) still needs the whole label and never matches through look-alike letters.
+ * nothing on its own. mouse_click({text}) still needs the whole label (a Japanese access key aside) and never matches
+ * through look-alike letters.
  */
 export function ocrLabelMatchesQuery(e: UiEntity, query: string): boolean {
   if (!isOcrEntity(e) || !e.label) return false;
@@ -67,8 +68,9 @@ export function ocrLabelMatchesQuery(e: UiEntity, query: string): boolean {
 export function ocrMatchRank(e: UiEntity, query: string): number {
   if (!e.label) return 2;
   if (!isOcrEntity(e)) return e.label.toLowerCase() === query.toLowerCase() ? 0 : 2;
-  if (foldLabel(e.label) === foldLabel(query)) return 0;
-  if (foldConfusable(e.label) === foldConfusable(query)) return 1;
+  // The same whole-label rule as mouse_click({text}), a Japanese access key set aside ("ヘルプ(H)": internal #452).
+  if (wholeLabelMatch(e.label, query) !== null) return 0;
+  if (nearLabelMatch(e.label, query)) return 1;
   return 2;
 }
 

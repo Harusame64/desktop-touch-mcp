@@ -51,16 +51,42 @@ export function foldConfusable(text: string): string {
 }
 
 /**
- * A Japanese UI label's access key, as Windows writes it after the label: "ヘルプ(H)", "表示(V)", "ファイル（F）". Only
- * after kana or kanji and only one Latin letter, so an English label's own parenthesis ("Option (1)", "Save (A)") is
- * kept: English UI underlines the access key instead (internal #452).
+ * A Japanese UI label's access key, as Windows writes it after the label: "ヘルプ(H)", "表示（V）", and before a dialog
+ * item's ellipsis, "開く(O)...", "印刷(P)…". Matched on the folded text, so a full-width key, half-width kana and the
+ * spaces OCR leaves inside ("ヘルプ ( H )") are covered. Only after kana or kanji and only one Latin letter, so an English
+ * label's own parenthesis ("Option (1)", "Save (A)") is kept: English UI underlines the access key instead
+ * (internal #452).
  */
-const ACCESS_KEY = /(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\u30fc])\s*[(（][A-Za-z][)）]$/u;
+const ACCESS_KEY = /(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\u30fc])\([a-z]\)(?=(?:\.{3}|・{3})?$)/u;
+const ELLIPSIS = /(?:\.{3}|・{3})$/u;
 
-/** The label without its access key, folded; null when it has none. */
-function foldWithoutAccessKey(text: string): string | null {
-  const bare = text.trim().replace(ACCESS_KEY, "");
-  return bare === text.trim() ? null : foldLabel(bare);
+/**
+ * The forms a label also answers to without its access key: with and without the ellipsis after it ("開く(O)..." is
+ * "開く..." and "開く"). Empty when it has no key. `fold` is foldLabel or foldConfusable.
+ */
+function withoutAccessKey(text: string, fold: (t: string) => string): string[] {
+  const folded = foldLabel(text);
+  if (!ACCESS_KEY.test(folded)) return [];
+  const bare = folded.replace(ACCESS_KEY, "");
+  return [...new Set([bare, bare.replace(ELLIPSIS, "")])].map(fold);
+}
+
+/**
+ * Whether `label` is `query` as a whole: "exact" after folding, "key" only once a Japanese access key is set aside,
+ * or null. Shared by mouse_click({text}) and discover's ranking of OCR labels.
+ */
+export function wholeLabelMatch(label: string, query: string): "exact" | "key" | null {
+  const wanted = foldLabel(query);
+  if (wanted === "") return null;
+  if (foldLabel(label) === wanted) return "exact";
+  return withoutAccessKey(label, foldLabel).includes(wanted) ? "key" : null;
+}
+
+/** Whether `label` equals `query` only through the OCR's look-alike letters (with or without its access key). */
+export function nearLabelMatch(label: string, query: string): boolean {
+  const loose = foldConfusable(query);
+  if (loose === "") return false;
+  return foldConfusable(label) === loose || withoutAccessKey(label, foldConfusable).includes(loose);
 }
 
 /** Whether `text` has anything to match: a letter or a digit once folded. */
@@ -77,15 +103,12 @@ function candidate(el: SomElement): TextCandidate {
  * several whole matches; without it, several matches are refused so the caller can choose.
  */
 export function matchText(elements: SomElement[], text: string, nth?: number): TextTarget {
-  const wanted = foldLabel(text);
-  // A label matches as a whole, or as a whole without its access key ("ヘルプ(H)" is "ヘルプ"), unless the query
-  // itself names the key.
-  const matches = wanted === "" ? [] : elements
-    .filter((el) => foldLabel(el.text) === wanted || foldWithoutAccessKey(el.text) === wanted)
-    .map(candidate);
+  // A label that is the text as written wins; a label that is the text only once its access key is set aside
+  // ("ヘルプ(H)" for "ヘルプ") counts when no label is it as written, so a button "ヘルプ" is still clicked alone.
+  const exact = elements.filter((el) => wholeLabelMatch(el.text, text) === "exact");
+  const matches = (exact.length > 0 ? exact : elements.filter((el) => wholeLabelMatch(el.text, text) === "key")).map(candidate);
   if (matches.length === 0) {
-    const loose = foldConfusable(text);
-    const near = loose === "" ? [] : elements.filter((el) => foldConfusable(el.text) === loose).map(candidate);
+    const near = elements.filter((el) => nearLabelMatch(el.text, text)).map(candidate);
     return { kind: "none", read: elements.map(candidate), near };
   }
   if (nth !== undefined) {
