@@ -504,6 +504,13 @@ export function _resetOcrLanguageUsedForTest(): void {
   ocrEngineLanguage.clear();
 }
 
+/** Internal #457: the warning when a WGC frame could not be placed and its words went through the window rect. */
+export const FRAME_UNMAPPED_WARNING =
+  "The capture's visible frame could not be placed (the window moved or resized, its frame could not be read, or the " +
+  "capture's size did not match it), so the OCR positions were mapped through the window rectangle and may be off by " +
+  "its invisible border (about 7 px at 100% scaling, more at higher): read again; if this stays, take positions from " +
+  "desktop_discover (UI Automation) or allow for the border.";
+
 /**
  * Capture an OCR result from an explicit window handle (no title-based lookup).
  *
@@ -513,11 +520,6 @@ export function _resetOcrLanguageUsedForTest(): void {
  * responsible for supplying the window's screen-coordinate region (typically
  * obtained at the same time the hwnd was resolved).
  */
-/** Internal #457: the warning when a WGC frame could not be mapped and its words went through the window rect. */
-export const FRAME_UNMAPPED_WARNING =
-  "The capture's visible frame could not be placed (the window moved, or its frame could not be read), so the OCR " +
-  "positions were mapped through the window rectangle and may be off by its border (about 7 px): read again before clicking.";
-
 export async function recognizeWindowByHwnd(
   hwnd: unknown,
   region: { x: number; y: number; width: number; height: number },

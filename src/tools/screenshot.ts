@@ -971,7 +971,6 @@ export const screenshotHandler = async (args: {
               ? await recognizeWindowByHwnd(targetHwnd!, pinnedRegion, ocrLanguage)
               : await recognizeWindow(titleKey, ocrLanguage);
             const { words, origin } = ocrRead;
-            if (ocrRead.frameUnmapped) hints.warnings = [...(hints.warnings ?? []), FRAME_UNMAPPED_WARNING];
             // Convert words to screen-absolute coords so snapToDictionary locality
             // filter aligns with UIA boundingRect (also screen-absolute).
             const screenAbsWords = words.map((w) => ({
@@ -996,6 +995,7 @@ export const screenshotHandler = async (args: {
               a.region.y !== b.region.y ? a.region.y - b.region.y : a.region.x - b.region.x
             );
             hints.ocrFallbackFired = true;
+            if (ocrRead.frameUnmapped) hints.warnings = [...(hints.warnings ?? []), FRAME_UNMAPPED_WARNING]; // internal #457
             const ocrLangWarning = ocrLanguageWarning(ocrLanguage); // internal #357
             if (ocrLangWarning !== null) hints.warnings = [...(hints.warnings ?? []), ocrLangWarning];
           } catch (ocrErr) {
