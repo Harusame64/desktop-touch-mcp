@@ -1,0 +1,210 @@
+/**
+ * mouse_click({text}) that clicks nothing hands back a numbered read (the user's direction after the OCR-click benchmark,
+ * 2026-12-01: text first, numbers second). The labels carry their number, rect and OCR confidence, the read is saved as
+ * a capture, and mouse_click({captureId, element}) clicks one in the next call — no screenshot round trip.
+ *
+ * The screenshot cache is the real one, in a temporary folder; the window, the OCR and the pointer are mocked.
+ */
+import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+vi.mock("../../src/engine/cursor.js", () => ({ moveCursorTo: vi.fn(async () => undefined) }));
+
+vi.mock(import("../../src/engine/win32.js"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    enumWindowsInZOrder: vi.fn(),
+    restoreAndFocusWindow: vi.fn(),
+    getWindowIdentity: vi.fn(() => null),
+    readScrollInfo: vi.fn(() => null),
+    getForegroundHwnd: vi.fn(() => null),
+    getWindowRectByHwnd: vi.fn(() => null),
+    getWindowTitleW: vi.fn(() => ""),
+    isWindowGone: vi.fn(() => false),
+    getWindowRenderState: vi.fn(() => null),
+  };
+});
+
+vi.mock("../../src/engine/perception/sensors-win32.js", () => ({
+  buildWindowIdentity: vi.fn(() => null),
+}));
+
+vi.mock("../../src/engine/window-cache.js", () => ({
+  updateWindowCache: vi.fn(),
+  findContainingWindow: vi.fn(() => null),
+  getCachedWindowByTitle: vi.fn(() => null),
+  computeWindowDelta: vi.fn(() => null),
+  getSnapshot: vi.fn(() => null),
+  WINDOW_CACHE_TTL_EXPORTED_MS: 60_000,
+}));
+
+vi.mock("../../src/tools/_action-guard.js", () => ({
+  runActionGuard: vi.fn(),
+  isAutoGuardEnabled: vi.fn(() => false),
+}));
+
+vi.mock("../../src/engine/perception/registry.js", () => ({
+  evaluatePreToolGuards: vi.fn(),
+  buildEnvelopeFor: vi.fn(() => null),
+}));
+
+vi.mock("../../src/engine/perception/tab-drag-heuristic.js", () => ({
+  detectTabDragRisk: vi.fn(() => ({ shouldBlock: false, risk: false })),
+}));
+
+vi.mock("../../src/engine/uia-bridge.js", () => ({
+  getElementBounds: vi.fn(() => ({ found: null, why: "element_not_found", via: "powershell" })),
+  getVirtualDesktopStatus: vi.fn(async (keys: string[]) => Object.fromEntries(keys.map((k) => [k, true]))),
+}));
+
+vi.mock("../../src/engine/nutjs.js", () => ({
+  mouse: {
+    click: vi.fn(),
+    doubleClick: vi.fn(),
+    setPosition: vi.fn(),
+    pressButton: vi.fn(),
+    releaseButton: vi.fn(),
+    drag: vi.fn(),
+    move: vi.fn(),
+    config: { mouseSpeed: 1000 },
+  },
+  Button: { LEFT: "left", RIGHT: "right", MIDDLE: "middle" },
+  Point: class { constructor(public x: number, public y: number) {} },
+  straightTo: vi.fn((p) => p),
+  DEFAULT_MOUSE_SPEED: 1000,
+}));
+
+vi.mock("../../src/engine/reachable-bounds.js", () => ({ assertCoordinateReachable: vi.fn() }));
+
+vi.mock("../../src/tools/_focus.js", () => ({
+  detectFocusLoss: vi.fn(() => Promise.resolve(undefined)),
+}));
+
+vi.mock("../../src/tools/_mouse-verify.js", () => ({
+  snapshotForVerify: vi.fn(() => Promise.resolve(null)),
+  classifyDelivery: vi.fn(() => "unverifiable"),
+}));
+
+vi.mock("../../src/tools/_capture-patch.js", () => ({ pixelsAtPoint: vi.fn() }));
+
+vi.mock("../../src/tools/_resolve-window.js", () => ({
+  // As the real one: a plain title answers null; a handle answers its window.
+  resolveWindowTarget: vi.fn(async ({ hwnd }: { hwnd?: string }) => (hwnd !== undefined ? { title: TITLE, hwnd: BigInt(hwnd), warnings: [] } : null)),
+}));
+
+const { mockSom } = vi.hoisted(() => ({ mockSom: vi.fn() }));
+vi.mock(import("../../src/engine/ocr-bridge.js"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, runSomPipeline: mockSom, detectOcrLanguage: () => "ja" };
+});
+
+import { mouseClickHandler } from "../../src/tools/mouse.js";
+import { _resetCacheRootForTest } from "../../src/engine/screenshot-cache.js";
+import * as cursor from "../../src/engine/cursor.js";
+import * as win32 from "../../src/engine/win32.js";
+import * as nutjs from "../../src/engine/nutjs.js";
+import * as sensors from "../../src/engine/perception/sensors-win32.js";
+
+const mockMove = vi.mocked(cursor.moveCursorTo);
+const mockClick = vi.mocked(nutjs.mouse.click);
+
+const HWND = 4242n;
+const TITLE = "QVBench canvas";
+const RECT = { x: 100, y: 200, width: 600, height: 400 };
+
+/** A PNG header that says 600x400: what pngDimensions reads. */
+function pngHeader(width: number, height: number): string {
+  const b = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b, 0);
+  b.write("IHDR", 12, "ascii");
+  b.writeUInt32BE(width, 16);
+  b.writeUInt32BE(height, 20);
+  return b.toString("base64");
+}
+
+let nextId = 1;
+const el = (text: string, x: number, y: number, confidence: number) =>
+  ({ id: nextId++, text, clickAt: { x, y }, region: { x: x - 10, y: y - 6, width: 21, height: 12 }, confidence });
+
+/** win2's ok_printer canvas (bench full run): two "OK" labels, one under each heading. */
+const PRINTERS = () => [
+  el("P「inte「", 192, 300, 0.49), el("Scanner", 412, 300, 0.7), el("OK", 192, 343, 0.63), el("OK", 412, 343, 0.63),
+];
+
+let dir: string;
+const savedEnv = process.env.DESKTOP_TOUCH_SCREENSHOTS_DIR;
+beforeAll(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "dt-text-refusal-"));
+  process.env.DESKTOP_TOUCH_SCREENSHOTS_DIR = dir;
+  _resetCacheRootForTest();
+});
+afterAll(() => {
+  if (savedEnv === undefined) delete process.env.DESKTOP_TOUCH_SCREENSHOTS_DIR;
+  else process.env.DESKTOP_TOUCH_SCREENSHOTS_DIR = savedEnv;
+  _resetCacheRootForTest();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const CLICK = {
+  button: "left" as const, doubleClick: false, tripleClick: false, homing: true,
+  speed: 0, trackFocus: false, settleMs: 0, verifyDelivery: false,
+};
+
+function reply(r: { content: { type: string; text: string }[] }) {
+  return JSON.parse(r.content[0]!.text);
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  nextId = 1;
+  vi.mocked(win32.enumWindowsInZOrder).mockReturnValue([
+    { hwnd: HWND, title: TITLE, isActive: true, zOrder: 0, isMinimized: false, isMaximized: false, region: RECT, processName: "fx.exe" },
+  ] as never);
+  vi.mocked(win32.getWindowRectByHwnd).mockReturnValue({ ...RECT });
+  vi.mocked(win32.getWindowTitleW).mockReturnValue(TITLE);
+  vi.mocked(sensors.buildWindowIdentity).mockReturnValue({ hwnd: String(HWND), pid: 77, processName: "fx.exe", processStartTimeMs: 1000, titleResolved: "" });
+  mockSom.mockResolvedValue({
+    somImage: { base64: pngHeader(600, 400), mimeType: "image/png" }, elements: PRINTERS(), preprocessScale: 2,
+    origin: { x: RECT.x, y: RECT.y }, windowRect: { ...RECT }, resolvedWindowTitle: TITLE, resolvedHwnd: String(HWND),
+  });
+});
+
+describe("a text click that clicks nothing hands back a numbered read", () => {
+  it("TextNotUnique: both OKs with their number, rect and confidence, and a captureId; element 1 clicks the left one", async () => {
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" }));
+    expect(mockClick).not.toHaveBeenCalled();
+    expect(r.code).toBe("TextNotUnique");
+    expect(r.context.captureId).toEqual(expect.any(String));
+    expect(r.error).toContain(`mouse_click({captureId: "${r.context.captureId}", element: N})`);
+    expect(r.context.matches).toEqual([
+      { element: 3, text: "OK", clickAt: { x: 192, y: 343 }, region: { x: 182, y: 337, width: 21, height: 12 }, confidence: 0.63 },
+      { element: 4, text: "OK", clickAt: { x: 412, y: 343 }, region: { x: 402, y: 337, width: 21, height: 12 }, confidence: 0.63 },
+    ]);
+    const picked = reply(await mouseClickHandler({ ...CLICK, captureId: r.context.captureId, element: 3 } as never));
+    expect(picked.ok).toBe(true);
+    expect(mockMove).toHaveBeenCalledWith(192, 343, 0);
+  });
+
+  it("TextNotFound: every label read is numbered, a garbled one too, and its number clicks it", async () => {
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "Printer" }));
+    expect(r.code).toBe("TextNotFound");
+    expect(r.context.read.map((c: { element: number; text: string }) => [c.element, c.text])).toEqual([
+      [1, "P「inte「"], [2, "Scanner"], [3, "OK"], [4, "OK"],
+    ]);
+    expect(r.context.read[0].confidence).toBe(0.49);
+    await mouseClickHandler({ ...CLICK, captureId: r.context.captureId, element: 1 } as never);
+    expect(mockMove).toHaveBeenCalledWith(192, 300, 0);
+  });
+
+  it("without an image (no SoM renderer) it lists as before, with no numbers and no captureId", async () => {
+    mockSom.mockResolvedValue({ somImage: null, elements: PRINTERS(), preprocessScale: 2, origin: { x: RECT.x, y: RECT.y }, resolvedWindowTitle: TITLE });
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" }));
+    expect(r.code).toBe("TextNotUnique");
+    expect(r.context.captureId).toBeUndefined();
+    expect(r.context.matches[0].element).toBeUndefined();
+    expect(r.error).toContain("Pass nth to pick one.");
+  });
+});

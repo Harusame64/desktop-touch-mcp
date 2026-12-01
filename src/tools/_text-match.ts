@@ -17,6 +17,10 @@ export interface TextCandidate {
   text: string;
   clickAt: { x: number; y: number };
   region: { x: number; y: number; width: number; height: number };
+  /** Its number in the read (1-based, reading order), for mouse_click({captureId, element}) after a refusal. */
+  element?: number;
+  /** How sure the OCR is of the text (0–1): a low one is a label whose place is known but whose text may be garbled. */
+  confidence?: number;
 }
 
 export type TextTarget =
@@ -96,7 +100,11 @@ export function hasMatchableText(text: string): boolean {
 }
 
 function candidate(el: SomElement): TextCandidate {
-  return { text: el.text, clickAt: { ...el.clickAt }, region: { ...el.region } };
+  return {
+    text: el.text, clickAt: { ...el.clickAt }, region: { ...el.region },
+    ...(el.id > 0 && { element: el.id }),
+    ...(Number.isFinite(el.confidence) && { confidence: el.confidence }),
+  };
 }
 
 /**

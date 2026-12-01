@@ -27,7 +27,7 @@ import { coercedBoolean, coercedBooleanWithDefault } from "./_coerce.js";
 import { ok } from "./_types.js";
 import type { ToolResult } from "./_types.js";
 import { failWith, failCode, failArgs } from "./_errors.js";
-import { findTextOnWindow, hasMatchableText, type TextTarget, type TextCandidate } from "./_click-text.js";
+import { findTextOnWindow, saveTextRead, hasMatchableText, type TextTarget, type TextCandidate, type TextRead } from "./_click-text.js";
 import { findOcrWindowsByTitle } from "../engine/ocr-bridge.js";
 import { parseWindowHandle } from "../engine/aim.js";
 import { pixelsAtPoint } from "./_capture-patch.js";
@@ -470,10 +470,11 @@ export const CLICK_TEXT_TEXT =
   "Click the label with this text, read now on the window (windowTitle or hwnd is required) by OCR: for windows UI " +
   "Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole " +
   "label must match, ignoring width, case and spaces, with every kind of dash taken as '-': 'Start' does not match 'Press Start to begin'. Nothing " +
-  "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: text " +
-  "and clickAt; context.near: labels equal but for the OCR's o/0, l/1/i, or for a Japanese access key such as " +
-  "'ヘルプ(H)'); call again with one of those texts. When several match, nothing is clicked " +
-  "and context.matches lists them; pass nth. Not with x/y, captureId, origin or fixId.";
+  "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: each " +
+  "label's element number, text, clickAt, region and OCR confidence; context.near: labels equal but for the OCR's " +
+  "o/0, l/1/i, or for a Japanese access key such as 'ヘルプ(H)'). When several match, nothing is clicked and " +
+  "context.matches lists them. Click one by its number with mouse_click({captureId: context.captureId, element}) — " +
+  "chosen by its place or despite garbled text — or call again with its text or nth. Not with x/y, captureId, origin or fixId.";
 
 const captureIdParam = z.string().min(1).optional().describe(CAPTURE_ID_TEXT + CLICK_AT_POINT_TEXT + " Not with origin or scale.");
 const dragCaptureIdParam = z.string().min(1).optional().describe(CAPTURE_ID_TEXT + " Both ends are pixels of that image.");
@@ -706,36 +707,50 @@ function captureCorrection(
 /** How many labels a refusal lists: a page of text reads hundreds, and the reply goes into the caller's context. */
 const TEXT_LIST_CAP = 50;
 
-/** mouse_click({text}) found no one label to click: say what was read, so the caller can choose. */
-function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: string, win: { hwnd: bigint; title: string }): ToolResult {
+/**
+ * mouse_click({text}) found no one label to click: say what was read, so the caller can choose. Each label carries its
+ * number, rect and OCR confidence, and the read is saved as a capture, so the next step is one call —
+ * mouse_click({captureId, element}) — chosen by place ("the OK under Printer") or despite garbled text. In the
+ * OCR-click benchmark (2026-12-01) the text-only list had the caller give up where the numbered SoM list did not.
+ */
+function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: string, win: { hwnd: bigint; title: string }, read: TextRead): ToolResult {
   const where = `window "${win.title}" (hwnd ${win.hwnd})`;
-  const brief = (c: TextCandidate) => ({ text: c.text, clickAt: c.clickAt });
+  const captureId = saveTextRead(read);
+  const brief = (c: TextCandidate) => ({
+    ...(captureId !== undefined && c.element !== undefined && { element: c.element }),
+    text: c.text, clickAt: c.clickAt, region: c.region,
+    ...(c.confidence !== undefined && { confidence: Math.round(c.confidence * 100) / 100 }),
+  });
+  const next = captureId !== undefined
+    ? ` To click one of them by its number, call mouse_click({captureId: "${captureId}", element: N}).`
+    : "";
+  const withCapture = captureId !== undefined ? { captureId } : {};
   const listed = (cs: TextCandidate[]) => ({
     list: cs.slice(0, TEXT_LIST_CAP).map(brief),
     ...(cs.length > TEXT_LIST_CAP && { cut: `${cs.length - TEXT_LIST_CAP} more not listed` }),
   });
   if (found.kind === "none") {
-    const read = listed(found.read);
+    const readList = listed(found.read);
     const near = listed(found.near);
     return failWith(
-      new Error(`TextNotFound: no label on ${where} reads ${JSON.stringify(text)} as a whole (${found.read.length} label(s) read${found.near.length > 0 ? `; ${found.near.length} near, in context.near` : ""}). Nothing was clicked.`),
+      new Error(`TextNotFound: no label on ${where} reads ${JSON.stringify(text)} as a whole (${found.read.length} label(s) read${found.near.length > 0 ? `; ${found.near.length} near, in context.near` : ""}). Nothing was clicked.${next}`),
       "mouse_click",
       {
-        text, hwnd: String(win.hwnd), read: read.list, ...(read.cut && { readCut: read.cut }),
+        text, hwnd: String(win.hwnd), ...withCapture, read: readList.list, ...(readList.cut && { readCut: readList.cut }),
         ...(near.list.length > 0 && { near: near.list }), ...(near.cut && { nearCut: near.cut }),
       },
     );
   }
   if (found.kind === "nth_out_of_range") {
     return failCode("InvalidArgs",
-      `mouse_click: Nothing was clicked: nth ${found.nth} of ${found.matches.length} label(s) reading ${JSON.stringify(text)} on ${where}.`,
-      { context: { text, nth: found.nth, matches: listed(found.matches).list, ...(listed(found.matches).cut && { matchesCut: listed(found.matches).cut }) } });
+      `mouse_click: Nothing was clicked: nth ${found.nth} of ${found.matches.length} label(s) reading ${JSON.stringify(text)} on ${where}.${next}`,
+      { context: { text, nth: found.nth, ...withCapture, matches: listed(found.matches).list, ...(listed(found.matches).cut && { matchesCut: listed(found.matches).cut }) } });
   }
   const matches = listed(found.matches);
   return failWith(
-    new Error(`TextNotUnique: ${found.matches.length} labels on ${where} read ${JSON.stringify(text)}. Nothing was clicked.`),
+    new Error(`TextNotUnique: ${found.matches.length} labels on ${where} read ${JSON.stringify(text)}. Nothing was clicked.${next || " Pass nth to pick one."}`),
     "mouse_click",
-    { text, hwnd: String(win.hwnd), matches: matches.list, ...(matches.cut && { matchesCut: matches.cut }) },
+    { text, hwnd: String(win.hwnd), ...withCapture, matches: matches.list, ...(matches.cut && { matchesCut: matches.cut }) },
   );
 }
 
@@ -865,8 +880,9 @@ export const mouseClickHandler = async ({
       if (getWindowRenderState(win.hwnd)?.minimized === true) {
         return failWith(`WindowMinimized: "${win.title}" stayed minimized, so its labels could not be read. Nothing was clicked.`, "mouse_click");
       }
-      const found = await findTextOnWindow(win.hwnd, win.title, text, nth);
-      if (found.kind !== "one") return textNotClicked(found, text, win);
+      const read = await findTextOnWindow(win.hwnd, win.title, text, nth);
+      const found = read.found;
+      if (found.kind !== "one") return textNotClicked(found, text, win, read);
       x = found.target.clickAt.x; y = found.target.clickAt.y;
       byText = { text, read: found.target.text, nth: found.nth, of: found.of };
       textPinned = win.hwnd;
