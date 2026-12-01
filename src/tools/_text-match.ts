@@ -3,7 +3,8 @@
  * canvas apps): "click Start" in one call, wherever the window opened, or a reply that says what was read instead.
  *
  * The window is read now with the same OCR pipeline discover's OCR lane uses (`runSomPipeline`). A label is matched
- * only as a whole, after folding what cannot change the word (width, case, spaces, dashes): "Start" does not match
+ * only as a whole, after folding what cannot change the word (width, case, spaces, dashes, and a Japanese label's
+ * access key such as "(H)"): "Start" does not match
  * "Press Start to begin", which pressed nothing on win2's Ruffle run. Nothing near is guessed: a label that reads
  * "STRRT", or one equal only through the OCR's o/0 and l/1/i, is not clicked; the reply lists what was read (and
  * what is near), and the caller can ask for that text (the user's decision on #440: a fuzzy match is never clicked).
@@ -49,6 +50,19 @@ export function foldConfusable(text: string): string {
     .replace(/[1i|]/gu, "l");
 }
 
+/**
+ * A Japanese UI label's access key, as Windows writes it after the label: "ヘルプ(H)", "表示(V)", "ファイル（F）". Only
+ * after kana or kanji and only one Latin letter, so an English label's own parenthesis ("Option (1)", "Save (A)") is
+ * kept: English UI underlines the access key instead (internal #452).
+ */
+const ACCESS_KEY = /(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}\u30fc])\s*[(（][A-Za-z][)）]$/u;
+
+/** The label without its access key, folded; null when it has none. */
+function foldWithoutAccessKey(text: string): string | null {
+  const bare = text.trim().replace(ACCESS_KEY, "");
+  return bare === text.trim() ? null : foldLabel(bare);
+}
+
 /** Whether `text` has anything to match: a letter or a digit once folded. */
 export function hasMatchableText(text: string): boolean {
   return /[\p{L}\p{N}]/u.test(foldLabel(text));
@@ -64,7 +78,11 @@ function candidate(el: SomElement): TextCandidate {
  */
 export function matchText(elements: SomElement[], text: string, nth?: number): TextTarget {
   const wanted = foldLabel(text);
-  const matches = wanted === "" ? [] : elements.filter((el) => foldLabel(el.text) === wanted).map(candidate);
+  // A label matches as a whole, or as a whole without its access key ("ヘルプ(H)" is "ヘルプ"), unless the query
+  // itself names the key.
+  const matches = wanted === "" ? [] : elements
+    .filter((el) => foldLabel(el.text) === wanted || foldWithoutAccessKey(el.text) === wanted)
+    .map(candidate);
   if (matches.length === 0) {
     const loose = foldConfusable(text);
     const near = loose === "" ? [] : elements.filter((el) => foldConfusable(el.text) === loose).map(candidate);
