@@ -1442,16 +1442,16 @@ export const STUB_TOOL_CATALOG: StubToolCatalogEntry[] = [
           "maximum": 9007199254740991
         },
         "region": {
-          "description": "Capture only this sub-region. Without windowTitle: virtual screen coordinates. With windowTitle: window-local coordinates — useful to exclude browser chrome (tabs/address bar). Example: windowTitle='Chrome', region={x:0, y:120, width:1920, height:900} skips the 120px browser chrome.",
+          "description": "Capture only this sub-region. Without windowTitle: virtual screen coordinates. With windowTitle: window-local coordinates from the origin the reply reports — useful to exclude browser chrome (tabs/address bar). Example: windowTitle='Chrome', region={x:0, y:120, width:1920, height:900} skips the 120px browser chrome.",
           "type": "object",
           "properties": {
             "x": {
               "type": "number",
-              "description": "Left edge. Without windowTitle: virtual screen coordinates. With windowTitle: window-local coordinates (0 = window left edge)."
+              "description": "Left edge. Without windowTitle: virtual screen coordinates. With windowTitle: window-local coordinates from the origin the reply reports (0 = its left edge)."
             },
             "y": {
               "type": "number",
-              "description": "Top edge. Without windowTitle: virtual screen coordinates. With windowTitle: window-local coordinates (0 = window top edge)."
+              "description": "Top edge. Without windowTitle: virtual screen coordinates. With windowTitle: window-local coordinates from the origin the reply reports (0 = its top edge)."
             },
             "width": {
               "type": "number",

@@ -352,7 +352,7 @@ detail="meta"           — Title + region only (cheapest, ~20 tok/window)
 dotByDot=true           — 1:1 WebP; image_px + origin = screen_px
 dotByDotMaxDimension=N  — cap longest edge (response includes scale for coord math)
 grayscale=true          — ~50% smaller for text-heavy captures (code/AWS console)
-region={x,y,w,h}        — with windowTitle: window-local coords (exclude browser chrome)
+region={x,y,w,h}        — with windowTitle: window-local coords from the reply's origin (exclude browser chrome)
                           without: virtual screen coords
 diffMode=true           — I-frame first call, P-frame (changed windows only) after (~160 tok)
 ocrFallback="auto"      — detail='text' auto-fires Windows OCR on uiaSparse or empty
