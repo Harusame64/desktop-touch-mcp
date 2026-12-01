@@ -222,9 +222,24 @@ describe("a text click that clicks nothing hands back a numbered read", () => {
     ]);
     const drawn = reply(await mouseClickHandler({ ...CLICK, captureId: r.context.captureId, element: 2 } as never));
     expect(drawn.code).toBe("InvalidArgs");
+    expect(JSON.stringify(drawn)).toContain("its elements are 1, 3, 4");
     expect(mockClick).not.toHaveBeenCalled();
     await mouseClickHandler({ ...CLICK, captureId: r.context.captureId, element: 4 } as never);
     expect(mockMove).toHaveBeenCalledWith(360, 330, 0);
+  });
+
+  it("past 50 labels, TextNotUnique's read keeps the ones nearest the matches (/code-review on #1100)", async () => {
+    const filler = Array.from({ length: 60 }, (_, i) => el(`item ${i}`, 120 + (i % 6) * 80, 210 + Math.floor(i / 6) * 14, 0.8));
+    const tail = [el("Printer", 192, 380, 0.7), el("Scanner", 412, 380, 0.7), el("OK", 192, 395, 0.63), el("OK", 412, 395, 0.63)];
+    mockSom.mockResolvedValue({
+      somImage: { base64: pngHeader(600, 400), mimeType: "image/png" }, elements: [...filler, ...tail], preprocessScale: 2,
+      origin: { x: RECT.x, y: RECT.y }, windowRect: { ...RECT }, resolvedWindowTitle: TITLE, resolvedHwnd: String(HWND),
+    });
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" }));
+    const texts = r.context.read.map((c: { text: string }) => c.text);
+    expect(texts).toHaveLength(50);
+    expect(texts).toEqual(expect.arrayContaining(["Printer", "Scanner", "OK"]));
+    expect(r.context.readCut).toContain("14 more not listed");
   });
 
   it("when nothing was read, offers no number and saves nothing", async () => {

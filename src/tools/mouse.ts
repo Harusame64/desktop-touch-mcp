@@ -729,12 +729,23 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
   const withCapture = captureId !== undefined ? { captureId } : {};
   // Every label read, also when several matched: which "OK" is the one under "Printer" is told by the labels around
   // it. With matches alone, the caller asked for a text that is not there to get them (win2 on #1100: 6 of 6 runs).
-  const all = () => {
-    const l = listed(read.labels.map((el) => ({
+  const all = (near: TextCandidate[]) => {
+    const labels = read.labels.map((el) => ({
       text: el.text, clickAt: el.clickAt, region: el.region, element: el.id,
-      ...(el.confidence !== undefined && { confidence: el.confidence }),
-    })));
-    return { read: l.list, ...(l.cut && { readCut: l.cut }) };
+      ...(Number.isFinite(el.confidence) && { confidence: el.confidence }),
+    }));
+    // Past the cap, the labels nearest the matches (in reading order), not the first ones: the neighbours are why the
+    // read is here (/code-review on #1100).
+    let kept = labels;
+    if (labels.length > TEXT_LIST_CAP && near.length > 0) {
+      const d = (c: TextCandidate) => Math.min(...near.map((m) => Math.hypot(c.clickAt.x - m.clickAt.x, c.clickAt.y - m.clickAt.y)));
+      const nearest = new Set([...labels].sort((a, b) => d(a) - d(b)).slice(0, TEXT_LIST_CAP));
+      kept = labels.filter((c) => nearest.has(c));
+    }
+    return {
+      read: kept.map(brief),
+      ...(labels.length > kept.length && { readCut: `${labels.length - kept.length} more not listed (the ones farthest from the matches)` }),
+    };
   };
   const listed = (cs: TextCandidate[]) => ({
     list: cs.slice(0, TEXT_LIST_CAP).map(brief),
@@ -755,13 +766,13 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
   if (found.kind === "nth_out_of_range") {
     return failCode("InvalidArgs",
       `mouse_click: Nothing was clicked: nth ${found.nth} of ${found.matches.length} label(s) reading ${JSON.stringify(text)} on ${where}.${next}`,
-      { context: { text, nth: found.nth, ...withCapture, matches: listed(found.matches).list, ...(listed(found.matches).cut && { matchesCut: listed(found.matches).cut }), ...all() } });
+      { context: { text, nth: found.nth, ...withCapture, matches: listed(found.matches).list, ...(listed(found.matches).cut && { matchesCut: listed(found.matches).cut }), ...all(found.matches) } });
   }
   const matches = listed(found.matches);
   return failWith(
     new Error(`TextNotUnique: ${found.matches.length} labels on ${where} read ${JSON.stringify(text)}. Nothing was clicked.${next || " Pass nth to pick one."}`),
     "mouse_click",
-    { text, hwnd: String(win.hwnd), ...withCapture, matches: matches.list, ...(matches.cut && { matchesCut: matches.cut }), ...all() },
+    { text, hwnd: String(win.hwnd), ...withCapture, matches: matches.list, ...(matches.cut && { matchesCut: matches.cut }), ...all(found.matches) },
   );
 }
 
@@ -860,7 +871,13 @@ export const mouseClickHandler = async ({
       const marks = fromCapture.space.marks;
       if (!marks) return failArgs(`element needs a screenshot(detail:'som') capture or a mouse_click({text}) refusal's; ${fromCapture.space.captureId} has no numbered elements.`, "mouse_click");
       const mark = marks.find((m) => m.id === element);
-      if (!mark) return failArgs(`no element ${element} in capture ${fromCapture.space.captureId} (its elements are ${marks.length > 0 ? `1-${Math.max(...marks.map((m) => m.id))}` : "none"}).`, "mouse_click");
+      if (!mark) {
+        // A text refusal's numbers can skip one: an element split into labels keeps its drawn badge but no mark.
+        const ids = marks.map((m) => m.id).sort((a, b) => a - b);
+        const contiguous = ids.every((id, i) => id === i + 1);
+        const named = ids.length === 0 ? "none" : contiguous ? `1-${ids.length}` : ids.join(", ");
+        return failArgs(`no element ${element} in capture ${fromCapture.space.captureId} (its elements are ${named}).`, "mouse_click");
+      }
       x = mark.x; y = mark.y;
     }
 

@@ -43,7 +43,9 @@ export function saveTextRead(read: TextRead): string | undefined {
   const origin = som.origin;
   if (!som.somImage || !origin || labels.length === 0) return undefined;
   try {
-    const dims = pngDimensions(som.somImage.base64) ?? { width: 0, height: 0 };
+    // An image whose size cannot be read would place no point inside it: list without numbers instead.
+    const dims = pngDimensions(som.somImage.base64);
+    if (!dims) return undefined;
     const hwnd = som.resolvedHwnd;
     const ident = hwnd !== undefined ? windowIdentityFor(hwnd) : null;
     return persistCapture(Buffer.from(som.somImage.base64, "base64"), {

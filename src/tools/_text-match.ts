@@ -17,7 +17,10 @@ export interface TextCandidate {
   text: string;
   clickAt: { x: number; y: number };
   region: { x: number; y: number; width: number; height: number };
-  /** Its number in the read (1-based, reading order), for mouse_click({captureId, element}) after a refusal. */
+  /**
+   * Its number for mouse_click({captureId, element}) after a refusal: the badge the SoM image draws for its element;
+   * a label split from an element is numbered after the last badge. Not an index into the list.
+   */
   element?: number;
   /** How sure the OCR is of the text (0–1): a low one is a label whose place is known but whose text may be garbled. */
   confidence?: number;
