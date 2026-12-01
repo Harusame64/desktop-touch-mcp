@@ -347,7 +347,7 @@ When `detectUiaBlind()` fires (fewer than 5 UIA elements, or a single Pane cover
 1. Capture window via PrintWindow → RGBA buffer
 2. Rust `preprocessImage()`: grayscale (BT.601 u8) + bilinear 2×/3× upscale + contrast stretch. Auto-clamps to scale=1 at >8 MP or ≥144 DPI.
 3. Windows OCR → word list with bounding boxes
-4. Two-stage clustering within each engine line: char→word merges (gap ≤ max(12px, 0.5× glyph height)) then word→element merges (gap ≤ 35px). When the left word ends in a CJK glyph or a Japanese access key (ファイル(F)) and the right one starts with a CJK glyph, either stage joins only up to 0.7× the line's height, since Japanese sets no word spaces: a wider gap there is two items (a menu bar read as one line)
+4. Two-stage clustering within each engine line: char→word merges (gap ≤ max(12px, 0.5× glyph height)) then word→element merges (gap ≤ 35px). When the left word ends in a CJK glyph or a Japanese access key (ファイル(F)) and the right one starts with a CJK glyph, either stage joins only up to 0.7× the line's height, since Japanese sets no word spaces: a wider gap there is two items (a menu bar read as one line). Two engine lines on one row join only where a CJK glyph almost touches a CJK glyph across them (gap ≤ 0.35× the shorter height, overlapping vertically by ≥ 0.7 of it): the engine sometimes splits one label over two lines, while an icon and its label sit a word space or more apart
 5. Rust `drawSomLabels()`: red 2px bounding boxes + white badge with black ID number
 6. Returns `somImage` (base64 PNG) + `elements[]` with `{ id, text, clickAt, region }`
 

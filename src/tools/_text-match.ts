@@ -97,6 +97,20 @@ export function nearLabelMatch(label: string, query: string): boolean {
   return foldConfusable(label) === loose || withoutAccessKey(label, foldConfusable).includes(loose);
 }
 
+/**
+ * The engine reads an icon beside a label as a character or two: Wikipedia's 文A language button as "Å120 個の言語版"
+ * (internal #456, win2's PR #1107 round), Task Manager's 〇 beside its label. A label that is the query with at most
+ * STRAY_GLYPHS characters more at one end is listed as near, never clicked: "Start" and "Restart" differ the same way.
+ */
+const STRAY_GLYPHS = 2;
+export function strayGlyphLabelMatch(label: string, query: string): boolean {
+  const wanted = foldLabel(query);
+  const read = foldLabel(label);
+  if (Array.from(wanted).length < 2 || read === wanted) return false;
+  const extra = Array.from(read).length - Array.from(wanted).length;
+  return extra > 0 && extra <= STRAY_GLYPHS && (read.endsWith(wanted) || read.startsWith(wanted));
+}
+
 /** Whether `text` has anything to match: a letter or a digit once folded. */
 export function hasMatchableText(text: string): boolean {
   return /[\p{L}\p{N}]/u.test(foldLabel(text));
@@ -122,7 +136,7 @@ export function matchText(elements: SomElement[], text: string, nth?: number): T
   const matches = elements.filter((el) => wholeLabelMatch(el.text, text) === "exact").map(candidate);
   if (matches.length === 0) {
     const near = elements
-      .filter((el) => wholeLabelMatch(el.text, text) === "key" || nearLabelMatch(el.text, text))
+      .filter((el) => wholeLabelMatch(el.text, text) === "key" || nearLabelMatch(el.text, text) || strayGlyphLabelMatch(el.text, text))
       .map(candidate);
     return { kind: "none", read: elements.map(candidate), near };
   }

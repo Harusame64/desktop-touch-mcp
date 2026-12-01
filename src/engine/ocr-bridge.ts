@@ -33,7 +33,7 @@ export interface OcrWord {
   /**
    * The engine's line (OcrLine) this word came from, numbered by runOcr (unique across reads). The engine puts each row of
    * text in its own line, even where another column's words sit at in-between heights; mergeNearbyWords merges
-   * within it. Absent when an older win-ocr.exe did not send its lines' word counts, or they did not add up.
+   * within it, and joins two lines on one row only where a Japanese label almost touches across them (internal #456). Absent when an older win-ocr.exe did not send its lines' word counts, or they did not add up.
    */
   line?: number;
   /**
@@ -141,6 +141,7 @@ async function runOcrExe(pngBytes: Buffer, language: string, timeoutMs: number):
  *  3. Merge consecutive words whose horizontal gap ≤ max(gapThreshold, avgH×0.5); when the left word ends in a CJK
  *     glyph or a Japanese access key and the right one starts with a CJK glyph, at most 0.7 × the line's height
  *     (`CJK_JOIN_GAP_RATIO`, internal #452).
+ *  4. Join two lines on one row where a CJK glyph almost touches a CJK glyph across them (`joinTouchingLines`, #456).
  *
  * gapThreshold (default 12px) is a minimum baseline but the threshold scales
  * with glyph height to stay correct across DPI settings.
@@ -156,22 +157,84 @@ export function mergeNearbyWords(words: OcrWord[], gapThreshold = 12): OcrWord[]
 
 function mergeLevelWords(words: OcrWord[], gapThreshold: number): OcrWord[] {
   if (words.length === 0) return words;
-  return mergeLines(groupIntoLines(words), gapThreshold);
+  return rowsTopToBottom(linesOf(words)).flatMap((row) =>
+    joinTouchingLines(row.map((line) => mergeLines([[...line].sort((a, b) => a.bbox.x - b.bbox.x)], gapThreshold))));
 }
 
 /**
- * The words grouped into lines, top to bottom (lines on one row left to right).
+ * Two engine lines side by side on one row join only where a CJK glyph meets a CJK glyph and they almost touch: a gap
+ * of at most this share of the shorter height, and a vertical overlap of at least CROSS_LINE_MIN_OVERLAP of it
+ * (internal #456). Only that shape was measured as a split; Latin cells the engine reads as separate lines (a tight
+ * table header) are left apart (/code-review on #1107). The engine splits a
+ * label over two lines now and then (Wikipedia's 「文A 120 個の」|「言語版」: 3 px apart at ×2, 37 / 26 px tall), while
+ * the icon and label it puts on separate lines are a word space or more apart (win2's ocr-raw-1201 at ×2: 〇 |
+ * タスクを終了する 18 px at 23 px, Settings icons 28–32 px, Notepad word spaces 16–17 px at 29 px).
+ */
+const CROSS_LINE_GAP_RATIO = 0.35;
+const CROSS_LINE_MIN_OVERLAP = 0.7;
+
+/**
+ * Join the last span of each line with the first of the next line on its row where they almost touch (above). The
+ * right line becomes part of the left one: every span of it takes the left line's `line`, so the element pass can
+ * still join its tail (言語版 ▼) to the joined span (/code-review on #1107).
+ */
+function joinTouchingLines(lines: OcrWord[][]): OcrWord[] {
+  const out: OcrWord[] = [];
+  for (const spans of lines) {
+    const prev = out.at(-1);
+    const first = spans[0];
+    if (prev !== undefined && first !== undefined && almostTouching(prev, first)) {
+      out[out.length - 1] = joinSpans(prev, first);
+      out.push(...spans.slice(1).map((span) => withLineOf(prev, span)));
+    } else {
+      out.push(...spans);
+    }
+  }
+  return out;
+}
+
+function withLineOf(left: OcrWord, span: OcrWord): OcrWord {
+  const { line: _line, ...rest } = span;
+  return left.line === undefined ? rest : { ...rest, line: left.line };
+}
+
+function almostTouching(left: OcrWord, right: OcrWord): boolean {
+  if (!cjkContinues(left.text, right.text)) return false;
+  const gap = right.bbox.x - (left.bbox.x + left.bbox.width);
+  const shorter = Math.min(left.bbox.height, right.bbox.height);
+  const overlap = Math.min(left.bbox.y + left.bbox.height, right.bbox.y + right.bbox.height) - Math.max(left.bbox.y, right.bbox.y);
+  return shorter > 0 && gap >= -2 && gap <= shorter * CROSS_LINE_GAP_RATIO && overlap >= shorter * CROSS_LINE_MIN_OVERLAP;
+}
+
+/** The left text ends in a CJK glyph and the right one starts with one (by code point). */
+function cjkContinues(left: string, right: string): boolean {
+  return CJK.test(Array.from(left.trimEnd()).at(-1) ?? "") && CJK.test(Array.from(right.trimStart())[0] ?? "");
+}
+
+function joinSpans(left: OcrWord, right: OcrWord): OcrWord {
+  const top = Math.min(left.bbox.y, right.bbox.y);
+  const bottom = Math.max(left.bbox.y + left.bbox.height, right.bbox.y + right.bbox.height);
+  const rightEdge = Math.max(left.bbox.x + left.bbox.width, right.bbox.x + right.bbox.width);
+  const gap = right.bbox.x - (left.bbox.x + left.bbox.width);
+  const last = left.text.at(-1) ?? "";
+  const separator = gap > Math.min(left.bbox.height, right.bbox.height) * 0.25 && /[a-zA-Z0-9]/.test(last) ? " " : "";
+  const { rowAngle, ...rest } = left;
+  return {
+    ...rest,
+    text: left.text + separator + right.text,
+    bbox: { x: left.bbox.x, y: top, width: rightEdge - left.bbox.x, height: bottom - top },
+    ...(rowAngle !== undefined && rowAngle === right.rowAngle ? { rowAngle } : {}),
+  };
+}
+
+/**
+ * The words by engine line, and those without one clustered by height; in no particular order.
  *
  * Words with the engine's line (`OcrWord.line`) are grouped by it. Re-clustering them by height compares each word
  * with the previous one in mid-y order, so another column's words (or a small kana) at in-between heights chain two
  * rows into one line, and merging that line joined a character of each row (internal #454: Settings' two-row
  * paragraph read as "テ能", "た新"). Words without one (an older win-ocr.exe) are clustered by height as before.
  */
-function groupIntoLines(words: OcrWord[]): OcrWord[][] {
-  return rowsTopToBottom(linesOf(words)).flat().map((line) => [...line].sort((a, b) => a.bbox.x - b.bbox.x));
-}
-
-/** The words by engine line, and those without one clustered by height; in no particular order. */
 function linesOf(words: OcrWord[]): OcrWord[][] {
   const byEngineLine = new Map<number, OcrWord[]>();
   const loose: OcrWord[] = [];
@@ -214,6 +277,9 @@ function clusterByHeight(words: OcrWord[]): OcrWord[][] {
  * within 0.6 of their average height of the row's first line — the first, not the previous, or an in-between
  * column's line would chain two rows of a paragraph again — and it does not overlap a line of the row horizontally.
  */
+/** Glyph boxes of neighbouring lines may overlap by a pixel or two (mergeLines allows the same -2). */
+const ROW_OVERLAP_SLACK = 2;
+
 function rowsTopToBottom(lines: OcrWord[][]): OcrWord[][][] {
   const placed = lines.map((ws) => ({
     ws,
@@ -226,7 +292,7 @@ function rowsTopToBottom(lines: OcrWord[][]): OcrWord[][][] {
   for (const line of placed) {
     const row = rows.find((r) =>
       Math.abs(line.mid - r[0]!.mid) < ((line.height + r[0]!.height) / 2) * 0.6
-      && r.every((l) => line.right <= l.left || line.left >= l.right));
+      && r.every((l) => line.right <= l.left + ROW_OVERLAP_SLACK || line.left >= l.right - ROW_OVERLAP_SLACK));
     if (row) row.push(line);
     else rows.push([line]);
   }
@@ -1046,7 +1112,8 @@ export function decideEffectiveScale(
  *
  * The result is a flat array of `SomElement` ordered top→bottom, left→right. Words of different engine lines
  * (`OcrWord.line`) are not joined, even within the gap: the engine puts separate items on separate lines, so an
- * icon stays apart from its label (internal #454; a label the engine splits over two lines stays two: #456).
+ * icon stays apart from its label (internal #454). The exception is a Japanese label the engine splits over two lines on
+ * one row whose halves almost touch, which the word pass joins (internal #456).
  */
 export function clusterOcrWords(words: OcrWord[], elementGapThreshold = 35): SomElement[] {
   // Reuse the merge logic with a wider gap to produce element-level groups.
