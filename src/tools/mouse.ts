@@ -768,7 +768,11 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
       ? (() => {
         // At most a fifth of the list: the second read's extra labels are often texture (/code-review on #1104).
         const isAdded = (c: TextCandidate) => c.element !== undefined && only.has(c.element);
-        const added = found.read.filter(isAdded).slice(0, Math.floor(TEXT_LIST_CAP / 5));
+        // The added labels near names first (they are why the read was made), then others, at most a fifth of the list.
+        const named = new Set(found.near.map((c) => c.element));
+        const addedAll = found.read.filter(isAdded);
+        const added = [...addedAll.filter((c) => named.has(c.element)), ...addedAll.filter((c) => !named.has(c.element))]
+          .slice(0, Math.max(Math.floor(TEXT_LIST_CAP / 5), addedAll.filter((c) => named.has(c.element)).length));
         const rest = found.read.filter((c) => !isAdded(c)).slice(0, TEXT_LIST_CAP - added.length);
         const keep = new Set([...rest, ...added]);
         return { list: found.read.filter((c) => keep.has(c)).map(brief), cut: `${found.read.length - keep.size} more not listed` };
@@ -776,7 +780,7 @@ function textNotClicked(found: Exclude<TextTarget, { kind: "one" }>, text: strin
       : listed(found.read);
     const near = listed(found.near);
     return failWith(
-      new Error(`TextNotFound: no label on ${where} reads ${JSON.stringify(text)} as a whole (${found.read.length} label(s) read${found.near.length > 0 ? `; ${found.near.length} near, in context.near` : ""}). Nothing was clicked.${read.rereadMatched ? " A second, stronger read found a label reading it where the first saw nothing: context.near[0]." : ""}${next}`),
+      new Error(`TextNotFound: no label on ${where} reads ${JSON.stringify(text)} as a whole (${found.read.length} label(s) read${found.near.length > 0 ? `; ${found.near.length} near, in context.near` : ""}). Nothing was clicked.${read.rereadMatched ? ` A second, stronger read found a label reading it where the first saw nothing: context.near[0]${captureId === undefined ? " (no capture was saved: click its clickAt with x/y)" : ""}.` : ""}${next}`),
       "mouse_click",
       {
         text, hwnd: String(win.hwnd), ...withCapture, read: readList.list, ...(readList.cut && { readCut: readList.cut }),

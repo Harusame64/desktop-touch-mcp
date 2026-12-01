@@ -90,7 +90,8 @@ export async function findTextOnWindow(hwnd: bigint, windowTitle: string, text: 
     return { ...first, rereadFailed: e instanceof Error ? e.message : String(e) };
   }
   const o1 = first.som.origin, o2 = som2.origin, r1 = first.som.windowRect, r2 = som2.windowRect;
-  if (!o2 || o1.x !== o2.x || o1.y !== o2.y || (r1 && r2 && (r1.width !== r2.width || r1.height !== r2.height))) {
+  if (!o2) return { ...first, rereadFailed: "the second read could not place the window" };
+  if (o1.x !== o2.x || o1.y !== o2.y || (r1 && r2 && (r1.width !== r2.width || r1.height !== r2.height))) {
     return { ...first, rereadFailed: "the window moved or changed size between the two reads" };
   }
   let next = first.labels.reduce((m, l) => Math.max(m, l.id), 0);

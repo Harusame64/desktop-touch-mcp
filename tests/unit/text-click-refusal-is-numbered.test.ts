@@ -397,7 +397,7 @@ describe("a text the first read misses is read once more with the aggressive pre
     expect(mockMove).toHaveBeenLastCalledWith(last.clickAt.x, last.clickAt.y, 0);
   });
 
-  it("a second-read label in a place the first read left empty is clicked; one inside a first-read label is not", async () => {
+  it("a second-read label inside a first-read label (a row joined into one) is not added", async () => {
     mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
       ? som([el("OK", 330, 330, 0.6), el("Cancel", 410, 330, 0.6)])
       : som([{ ...el("0K 0ancel", 370, 330, 0.4), region: { x: 310, y: 322, width: 120, height: 16 } }])));
