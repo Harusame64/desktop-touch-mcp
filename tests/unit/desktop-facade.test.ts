@@ -116,6 +116,26 @@ describe("DesktopFacade — desktop_see (game / chrome / terminal)", () => {
     }
   });
 
+  it("view=debug exposes raw rect without debug=true, as the schema says", async () => {
+    for (const [provider, target] of [
+      [gameProvider,    TARGET_GAME],
+      [chromeProvider,  TARGET_CHROME],
+      [terminalProvider, TARGET_TERM],
+    ] as const) {
+      const facade = new DesktopFacade(provider);
+      const out = await facade.see({ target, view: "debug" });
+      expect(out.entities.length).toBeGreaterThan(0);
+      for (const e of out.entities) {
+        expect(e.rect).toBeDefined();
+      }
+      const plain = await new DesktopFacade(provider).see({ target, view: "explore" });
+      expect(plain.entities.length).toBeGreaterThan(0);
+      for (const e of plain.entities) {
+        expect(e.rect).toBeUndefined();
+      }
+    }
+  });
+
   it("viewId and generation are present in response", async () => {
     const facade = new DesktopFacade(gameProvider);
     const out = await facade.see();

@@ -138,7 +138,9 @@ async function runOcrExe(pngBytes: Buffer, language: string, timeoutMs: number):
  *  1. Group words into lines: by the engine's line (`OcrWord.line`), words without one by vertical midpoint
  *     proximity; lines top to bottom, lines on one row left to right.
  *  2. Within each line, left to right (the order of the output: lines top to bottom, words left to right).
- *  3. Merge consecutive words whose horizontal gap ≤ max(gapThreshold, avgH×0.5).
+ *  3. Merge consecutive words whose horizontal gap ≤ max(gapThreshold, avgH×0.5); when the left word ends in a CJK
+ *     glyph or a Japanese access key and the right one starts with a CJK glyph, at most 0.7 × the line's height
+ *     (`CJK_JOIN_GAP_RATIO`, internal #452).
  *
  * gapThreshold (default 12px) is a minimum baseline but the threshold scales
  * with glyph height to stay correct across DPI settings.
@@ -232,12 +234,37 @@ function rowsTopToBottom(lines: OcrWord[][]): OcrWord[][][] {
   return rows.map((row) => row.sort((a, b) => a.left - b.left).map((l) => l.ws));
 }
 
+/**
+ * Japanese text sets no space between words, so a gap between two CJK glyphs is never a word space: inside a label or
+ * a sentence it is 0–5 px, between two menu items 12–20 px on one engine line (internal #452, win2's reads at 96 dpi:
+ * WinForms ファイル(F)·編集(E) 20 px, Ruffle ファイル·表示 12 px, 表示·操作 13 px; inside スタート 3.5 px, 、·修 5 px; text
+ * 11–13.5 px tall). At such a boundary either merge pass joins only up to this share of the engine line's height
+ * (13 px text: 9.1 px), whatever the caller's floor. The line's height, not the pair's: a short glyph's ink (一, ヶ) would
+ * make the cap smaller than the gap inside a word. Latin gaps keep the floor: "Option 2" in a bitmap font is 27 px.
+ */
+const CJK_JOIN_GAP_RATIO = 0.7;
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\u30fc\uff01-\uff0f]/u;
+/** A Japanese access key at the end, read whole or not: ファイル(F), 表示(Ⅵ, 編集(E], ヘルプ(H) — "(" and up to 2 more. */
+const CJK_ACCESS_KEY_TAIL = new RegExp(`${CJK.source}[(（][^()（）\\s]{0,2}[)）\\]]?$`, "u");
+
+/**
+ * The left word ends in a CJK glyph or a Japanese access key (ファイル(F), 表示(Ⅵ), and the right one starts with a CJK
+ * glyph. By code point: a Han character outside the BMP (𠮷) is two UTF-16 units.
+ */
+function cjkItemBoundary(left: string, right: string): boolean {
+  const l = left.trimEnd();
+  const last = Array.from(l).at(-1) ?? "";
+  const first = Array.from(right.trimStart())[0] ?? "";
+  return CJK.test(first) && (CJK.test(last) || CJK_ACCESS_KEY_TAIL.test(l));
+}
+
 function mergeLines(lines: OcrWord[][], gapThreshold: number): OcrWord[] {
   // ── Step 2+3: within each line, sort left-to-right, then merge ─────────
   const result: OcrWord[] = [];
 
   for (const line of lines) {
     const lineWords = [...line].sort((a, b) => a.bbox.x - b.bbox.x);
+    const cjkCap = Math.max(...lineWords.map((w) => w.bbox.height)) * CJK_JOIN_GAP_RATIO;
     let cur: OcrWord = { ...lineWords[0], bbox: { ...lineWords[0].bbox } };
 
     for (let i = 1; i < lineWords.length; i++) {
@@ -246,7 +273,9 @@ function mergeLines(lines: OcrWord[][], gapThreshold: number): OcrWord[] {
       const gap      = next.bbox.x - curRight;
       const avgH     = (cur.bbox.height + next.bbox.height) / 2;
       // DPI-safe threshold: whichever is larger — fixed floor or half glyph height
-      const maxGap = Math.max(gapThreshold, avgH * 0.5);
+      const maxGap = cjkItemBoundary(cur.text, next.text)
+        ? Math.min(Math.max(gapThreshold, avgH * 0.5), cjkCap)
+        : Math.max(gapThreshold, avgH * 0.5);
 
       if (gap >= -2 && gap <= maxGap) {
         // Insert a space when the gap suggests a word boundary in Latin text
