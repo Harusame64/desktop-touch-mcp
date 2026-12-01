@@ -350,15 +350,36 @@ describe("a text the first read misses is read once more with the aggressive pre
     expect(mockSom.mock.calls.map(policyOf)).toEqual(["auto"]);
   });
 
-  it("matches the second read on its own: a caption inside a first-read label that joined the row is still found", async () => {
+  it("never reads a word out of a first-read label: 'Start' inside 'Press Start to begin' is not clicked (/code-review on #1104)", async () => {
+    mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
+      ? som([el("Start", 330, 330, 0.7)])
+      : som([{ ...el("Press Start to begin", 360, 330, 0.8), region: { x: 270, y: 322, width: 180, height: 16 } }])));
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "Start" }));
+    expect(mockClick).not.toHaveBeenCalled();
+    expect(r.code).toBe("TextNotFound");
+    expect(texts(r)).toEqual(["Press Start to begin"]);
+  });
+
+  it("a second-read label in a place the first read left empty is clicked; one inside a first-read label is not", async () => {
     mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
       ? som([el("OK", 330, 330, 0.6), el("Cancel", 410, 330, 0.6)])
       : som([{ ...el("0K 0ancel", 370, 330, 0.4), region: { x: 310, y: 322, width: 120, height: 16 } }])));
     const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "Cancel" }));
-    expect(r.ok).toBe(true);
-    expect(mockMove).toHaveBeenCalledWith(410, 330, 0);
-    expect(r.clickedText.reread).toBe("aggressive");
+    expect(mockClick).not.toHaveBeenCalled();
+    expect(r.code).toBe("TextNotFound");
   });
+
+  it("several matches only the second read has are refused, listed first among the added", async () => {
+    mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
+      ? som([el("OK", 330, 330, 0.6), el("OK", 470, 330, 0.6)])
+      : auto()));
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: TITLE, text: "OK" }));
+    expect(mockClick).not.toHaveBeenCalled();
+    expect(r.code).toBe("TextNotUnique");
+    expect(r.context.reread).toBe("aggressive");
+    expect(texts(r)).toEqual(["QVOK dialog", "Save the changes?", "OK", "OK"]);
+  });
+
 
   it("does not use the second read when the window moved between the reads (/code-review on #1104)", async () => {
     mockSom.mockImplementation(async (...args: unknown[]) => (policyOf(args) === "aggressive"
@@ -368,6 +389,7 @@ describe("a text the first read misses is read once more with the aggressive pre
     expect(mockClick).not.toHaveBeenCalled();
     expect(r.code).toBe("TextNotFound");
     expect(r.context.reread).toBeUndefined();
+    expect(r.context.rereadFailed).toContain("moved or changed size");
     expect(texts(r)).toEqual(["QVOK dialog", "Save the changes?"]);
   });
 

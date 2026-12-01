@@ -472,8 +472,9 @@ export const CLICK_TEXT_TEXT =
   "Automation cannot see into (games, Flash/Ruffle, canvas apps); prefer click_element for native controls. The whole " +
   "label must match, ignoring width, case and spaces, with every kind of dash taken as '-': 'Start' does not match 'Press Start to begin'. When " +
   "no label reads it, the window is read once more with a stronger preprocess for small captions (a few hundred ms more " +
-  "on a dialog, more on a large window at high DPI): a label found there is clicked with a warning, and a refusal also " +
-  "lists the labels only that read found (reread:'aggressive'). Nothing " +
+  "on a dialog, more on a large window at high DPI). That read only adds labels where the first saw nothing (it never " +
+  "re-reads a label the first read): such a label reading the text is clicked with a warning, and a refusal also lists " +
+  "up to ten of them (reread:'aggressive'). Nothing " +
   "near is guessed: when no label matches, nothing is clicked and the reply lists what was read (context.read: each " +
   "label's element number, text, clickAt, region and OCR confidence; context.near: labels equal but for the OCR's " +
   "o/0, l/1/i, or for a Japanese access key such as 'ヘルプ(H)'). When several match, nothing is clicked and " +
