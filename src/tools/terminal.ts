@@ -2518,6 +2518,11 @@ function isWindowStillAlive(hwnd: unknown): boolean {
   }
 }
 
+/** The OCR-language warnings of a read's hints that `run` passes on: an engine fallback, or DESKTOP_TOUCH_OCR_LANG not used. */
+export function ocrLanguageWarningsOf(warnings: readonly string[] | undefined): string[] {
+  return (warnings ?? []).filter((w) => w.startsWith("ocr_language_fallback:") || w.startsWith("ocr_language_config_ignored:"));
+}
+
 export const terminalRunHandler = async ({
   windowTitle, paneId, input, until, timeoutMs, sendOptions, readOptions,
 }: {
@@ -3139,10 +3144,9 @@ export const terminalRunHandler = async ({
           warnings?: string[];
         };
       };
-      // internal #357: a read over OCR with another language's engine says so; run passes it on (gate 2 on #961).
-      for (const w of parsed.hints?.warnings ?? []) {
-        if (w.startsWith("ocr_language_fallback:")) warnings.push(w);
-      }
+      // internal #357: a read over OCR with another language's engine says so; run passes it on (gate 2 on #961),
+      // and so does the notice that DESKTOP_TOUCH_OCR_LANG was not used (internal #462).
+      warnings.push(...ocrLanguageWarningsOf(parsed.hints?.warnings));
       if (parsed.ok === false) {
         // Surface read-handler failures (e.g. source:'uia' on a terminal
         // without TextPattern) instead of silently returning ok:true with
