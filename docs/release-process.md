@@ -372,6 +372,41 @@ Record every narrowing here so the exceptions stay visible:
       in 46 ms. v2.4.0 was pruned. Ten v2.4.3 processes kept their pids.
     - MCP Registry: published 2.4.4 from mac (`mcp-publisher` 1.8.21, GitHub device login relayed to the user).
       latest = 2.4.4, active.
+- **v2.4.5 (2026-12-02)**: the full pass on release head 896c800f (the CHANGELOG-only fixes after it were not rerun).
+  - D0:
+    - `test:capture` failed 51 cells in 16 files, the same count as v2.4.4 (`--no-file-parallelism`). One failure
+      was gone, and one fuzz cell timed out. That cell timed out on v2.4.4 too on the same machine, so it was
+      machine load.
+    - HTTP 6/6 reporting 2.4.5, 32 tools.
+    - `publish --dry-run`: 5 files, 40.0 kB.
+    - npx from the packed tarball stopped at the PENDING manifest.
+  - D1: 65 of the 68 steps of the 2.2.0 script gave the same answers as v2.4.4. The other 3 differed only in the
+    fixture's class hash.
+  - D2, 3/3 each, all as the CHANGELOG says, with the truth read outside the MCP:
+    - `mouse_click({text})`: a whole label; `TextNotFound`, then `{captureId, element}`; `TextNotUnique`, then `nth`.
+    - `{captureId, x, y}` after a window move (`windowMoved`, the same window pixel) and after a content change
+      (`atPoint.changed`).
+    - SoM element clicks.
+    - `wait_until` `file_contains` (including a shorter in-place rewrite) and `process_exited`.
+    - `DESKTOP_TOUCH_OCR_LANG` with `en-US` and with a value that is not a language tag.
+    - `WindowMinimized`.
+    - The key hold (about 100 ms by default, 15 ms with `holdMs:0`).
+    - Smart scroll's `TargetOutOfView`, `OverflowHiddenAncestor` and sticky band.
+  - D3: WinForms setValue, Notepad type, Calculator invoke, 3/3 each.
+  - No P1 or P2. Two CHANGELOG wording points (`lastLook.why`, bands at least half their box) were fixed before the
+    tag.
+  - Before the tag, the CHANGELOG went through /code-review, two codex reviews and two agy reads. Eight statements
+    the code contradicted or overstated were corrected. One code defect was left for later (`terminal(action:'run')`
+    drops `ocr_language_config_ignored`).
+  - Post-publish (tag v2.4.5 = 9b053869; npm latest 2.4.5; every release job green):
+    - macOS (mac, real cache): `--help` installed v2.4.5 in about 10 s. The prune removed v2.4.0, the addon had no
+      quarantine attribute, and `smoke-macos.mjs` listed 4 tools.
+    - Windows (win2, real cache, cwd %TEMP%): `--help` installed v2.4.5 in about 102 s (sha256 not pending).
+      initialize over npx stdio answered in 3.7 s with `desktop-touch 2.4.5` and 32 tools, and stdin EOF exited 0
+      in 48 ms. v2.4.4 was pruned, and v2.4.3 was kept while four of its servers ran (same pids). The published
+      launcher's sha256 entries matched both zips.
+    - MCP Registry: published 2.4.5 from mac (`mcp-publisher` 1.8.21, GitHub device login relayed to the user,
+      after two device codes timed out). latest = 2.4.5, active.
 
 ### HTTP Transport Verification (Required)
 
