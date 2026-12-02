@@ -59,7 +59,7 @@ its `captureId`, following the window if it moved. OCR reads small text better a
   `file_contains` takes an absolute `target.path` and `target.pattern` (`regex`, `fromOffset`) and answers the first
   matching line written after `fromOffset` (default: the file's end when the wait starts) as
   `{path, matchedLine, offset}`; pass `offset` as the next wait's `fromOffset` to go on. A file not there yet is
-  waited for; a replaced or truncated file is read again from its start. On timeout, `lastLook` is
+  waited for; a replaced or truncated file is read again from its start. On timeout, `lastLook.why` is
   `file_not_found`, `file_unreadable` or `no_match`. `process_exited` takes `target.pid`, or `target.windowTitle`
   for the process owning that window, and also counts a pid Windows has given to a newer process as ended; there is
   no exit code.
@@ -85,8 +85,8 @@ its `captureId`, following the window if it moved. OCR reads small text better a
   than it, is shown on each axis, so a target taller than the window, scrolled to its start, is in view.
 - **`scroll(action:'smart')` clears a fixed or sticky band (a site's top bar, a cookie banner) over the target's top
   or bottom edge** by scrolling the box that can move the target past it. `occludedBy` names the `side`, the band, the
-  `box`, `movedPx` and `stillCovered`; a band nothing can clear is reported, not worked around. A target that is not
-  covered is no longer moved.
+  `box`, `movedPx` and `stillCovered`; a band nothing can clear is reported, not worked around. A band at least half as tall as its box is
+  taken for part of the layout: it is neither cleared nor reported. A target that is not covered is no longer moved.
 - **`scroll(action:'smart')` refuses an `overflow:hidden` ancestor only when the target is out of its view.** It
   refused any such ancestor, even with the target on screen (each story title on Hacker News). It now refuses with
   `OverflowHiddenAncestor` only when none of the target can be shown in that box, in `body` as the page's scroll
