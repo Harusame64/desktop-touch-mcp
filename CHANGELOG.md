@@ -14,7 +14,8 @@ its `captureId`, following the window if it moved. OCR reads small text better a
   it answered `scrolled: true` with a `viewportPosition` of `'above'`, `'below'`, `'left'` or `'right'`.
 - `scroll(action:'smart')` on a page locked by `html`/`body` `overflow:hidden` (an open dialog) when the target is
   out of the window (`OverflowHiddenAncestor`, `context.boxKind: "page"`), where it scrolled nothing and said nothing.
-- `screenshot` of a minimized window with `detail` `image`, `text`, `ocr` or `som`, or `mode:'background'` (`WindowMinimized`), where it
+- `screenshot` of a minimized window with `detail` `image`, `text` (a terminal's text is still read), `ocr` or `som`,
+  or `mode:'background'` (`WindowMinimized`), where it
   answered with an image of the caption buttons, no words, or controls at old positions.
 
 ### Added — Windows
@@ -38,9 +39,9 @@ its `captureId`, following the window if it moved. OCR reads small text better a
   be saved, `context.captureId` names it and each label also has an `element` number, so the next call can be `mouse_click({captureId, element})`, chosen by its place or despite a garbled
   text. Lists are cut at 50. `text` with `x`/`y`, `captureId`, `origin`, `scale`, `element` or `fixId`, and `nth`
   without `text`, are refused as `InvalidArgs`.
-- **`mouse_click` and `mouse_drag` take a screenshot's `captureId` (or its `screenshot://by-ref/` uri).** `x`/`y`
+- **`mouse_click` and `mouse_drag` take a screenshot's `captureId` (the id, or its `screenshot://by-ref/` uri, in `captureId`).** `x`/`y`
   are then pixels of that image, placed with the origin and scale saved with the capture, so the caller keeps no
-  origin that can go stale. The capture's window is brought forward by its handle. If it moved since the capture, the point
+  origin that can go stale. For a window capture, the window is brought forward by its handle. If it moved since the capture, the point
   moves with the window's top-left corner (with `homing:false` the offset is reported, not applied); a resize is
   reported but does not rescale the point. The reply's `capture` says what happened (`windowMoved`,
   `windowResized`, `corrected`). Refused before anything is clicked: `CaptureWindowGone`
@@ -56,24 +57,24 @@ its `captureId`, following the window if it moved. OCR reads small text better a
   text. The window is followed as above, and the reply's `capture.element` names the mark. `element` without a
   `captureId`, with `x`/`y`, or with a number the capture does not have is `InvalidArgs`.
 - **`wait_until` waits for a line in a file (`file_contains`) or for a process to end (`process_exited`).**
-  `file_contains` takes an absolute `target.path` and `target.pattern` (`regex`, `fromOffset`) and answers the first
-  matching line written after `fromOffset` (default: the file's end when the wait starts) as
-  `{path, matchedLine, offset}`; pass `offset` as the next wait's `fromOffset` to go on. A file not there yet is
+  `file_contains` takes an absolute `target.path` and `target.pattern`, with optional `target.regex` (boolean) and
+  `target.fromOffset` (default: the file's end when the wait starts). It answers the first matching line written after
+  `fromOffset` as `{path, matchedLine, offset}`; pass `offset` as the next wait's `target.fromOffset` to go on. A file not there yet is
   waited for; a replaced or truncated file is read again from its start. On timeout, `lastLook.why` is
   `file_not_found`, `file_unreadable` or `no_match`. `process_exited` takes `target.pid`, or `target.windowTitle`
   for the process owning that window, and also counts a pid Windows has given to a newer process as ended; there is
   no exit code.
 - **`DESKTOP_TOUCH_OCR_LANG` sets the OCR language** (a language tag such as `en-US`, in the server's `env`) for
-  every read that takes no `ocrLanguage`: `mouse_click({text})`, `desktop_discover`'s OCR lane, `desktop_act`'s reads
+  every OCR read whose call passes no `ocrLanguage`: `mouse_click({text})`, `desktop_discover`'s OCR lane, `desktop_act`'s reads
   after an action, `screenshot`, and the terminal and scroll reads. When it is unset, all of them use the system
   locale's language; `desktop_act`'s reads used Japanese whatever the locale before. When the value is not a language
   tag, the locale's language is used. When Windows has no OCR pack for it, the first read uses a language Windows
   picks, and later reads use the locale's. `mouse_click({text})`, `screenshot`, `desktop_discover`, `scroll(action:'read')`
   and `terminal(action:'read')` say why (`ocr_language_config_ignored`, `ocr_language_fallback`); `desktop_act`'s reads do not.
 - **`screenshot`'s image replies carry their geometry as a JSON block.** Window, display, full-screen and
-  `mode:'background'` images come with one more text block, `{"capture": {...}}`: `width`, `height`, `mimeType`,
-  `captureId`, `uri`, `dotByDot`, `origin` and `scale`, plus `window`, `frameRect` and `captureSource` for a window
-  and `displayId` for a display: the same values the reply's text gives.
+  `mode:'background'` images come with one more text block, `{"capture": {...}}`, with the same values the reply's text gives:
+  `width`, `height`, `mimeType`, `captureId`, `uri`, `dotByDot`, `origin` and `scale`, plus `window`, `frameRect` and
+  `captureSource` for a window and `displayId` for a display.
 - **`desktop_state` with `includeDocument` adds `pageScroll` `{box, y, maxY}`** when `body` or an app shell scrolls
   the page instead of the document. The `document` field's scroll position is unchanged, and still reads `y: 0, maxY: 0`
   on such a page.
@@ -100,7 +101,7 @@ its `captureId`, following the window if it moved. OCR reads small text better a
   title.
 - **Foreground `keyboard(action:'press')` holds its keys 80 ms, as a person does.** A press went up after about
   15 ms, and a game that reads key state once a frame missed about half of them. `holdMs` (0–1000) sets the hold;
-  `0` is the old timing. The background road is unchanged and warns when it cannot apply `holdMs`.
+  `0` is the old timing. Background key presses are unchanged and warn when they cannot apply `holdMs`.
 - **Foreground `keyboard` press and type say what is known about delivery.** `hints.verifyDelivery` is always set:
   `{status, reason}`. When the target kept the foreground, status is `focus_only`, with reason
   `key_effect_not_observable` (press) or `typed_text_not_read_back` (type). Otherwise, and for `type` into a focused
@@ -108,12 +109,12 @@ its `captureId`, following the window if it moved. OCR reads small text better a
   `focus_not_checked` or `focus_takes_no_text`. Confirm a key in a game by its visible effect.
 - **`desktop_discover` falls back to OCR when UI Automation shows a window only as its title bar, or its title bar
   and one blank surface** (a game, a canvas, a single image). Such windows were counted as readable, so discover listed only
-  the caption and every `query` was `query_no_match`. `screenshot`'s `hints.uiaSparse` (and `ocrFallback:'auto'`)
+  the title bar and every `query` was `query_no_match`. `screenshot`'s `hints.uiaSparse` (and `ocrFallback:'auto'`)
   follows the same rule.
 - **`desktop_discover`'s `query` finds OCR labels with `mouse_click({text})`'s folding, and more loosely.** A label OCR read with a
   neighbour (`OK Cancel`) is also offered as `OK` and `Cancel`. On OCR labels, a query also matches with case, width,
   spaces, dashes and the OCR's look-alikes ignored, and a Japanese label with its access key (`開く(O)...` for `開く`).
-  Labels that are the query as written come first, then those with an access key, then look-alikes, then the rest.
+  Labels equal to the query once case, width, spaces and dashes are set aside come first, then those with an access key, then look-alikes, then the rest.
   A part of a label matches too, ranked last. UI Automation labels keep the substring rule.
 - **OCR reads windows at full size and places words on their ink.** `screenshot(detail:'ocr')`, the `detail:'text'`
   OCR fallback, `scroll(action:'read')` and `terminal` read by OCR take the window at its own size, enlarged for the
