@@ -1,5 +1,153 @@
 # Changelog
 
+## [2.4.5] - 2026-12-02 — Click a native window's label by its text, or a screenshot's pixels by its captureId
+
+Thanks to @yan-vision for reporting #1066, #1067, #1068, #1069 and #1070 from scripted tests of a Ruffle app, with the
+exact calls and replies. The keyboard hold and delivery report, the minimized-window refusal, the capture geometry,
+clicks by `captureId` and by text, and the new `wait_until` conditions in this release follow those reports.
+
+`mouse_click` can now press a label in a window UI Automation cannot see (a game, a canvas, a Flash player) by its
+text, read by OCR at the moment of the call, and can press the pixels or numbered marks of an earlier screenshot by
+its `captureId`, following the window if it moved. OCR reads small text better and places words on their ink.
+`scroll(action:'smart')` says when the target is still not on screen. Some calls that answered `ok: true` now refuse:
+- `scroll(action:'smart')` when the target is still outside the window after the scroll (`TargetOutOfView`), where
+  it answered `scrolled: true` with a `viewportPosition` of `'above'`, `'below'`, `'left'` or `'right'`.
+- `scroll(action:'smart')` on a page locked by `html`/`body` `overflow:hidden` (an open dialog) when the target is
+  out of the window (`OverflowHiddenAncestor`, `context.boxKind: "page"`), where it scrolled nothing and said nothing.
+- `screenshot` of a minimized window with `detail` `image`, `text` (a terminal's text is still read), `ocr` or `som`,
+  or `mode:'background'` (`WindowMinimized`), where it
+  answered with an image of the caption buttons, no words, or controls at old positions.
+
+### Added — Windows
+- **`mouse_click({windowTitle | hwnd, text, nth?})` clicks a label by its text, read by OCR at call time.** The window is
+  brought forward (restored if minimized; one that stays minimized is `WindowMinimized`) and read, and the label
+  whose whole text is `text` is clicked at its centre. Case, full/half width, spaces and dashes are ignored; a label
+  that only contains the text (`Press Start to begin` for `Start`) does not match. The reply's `clickedText`
+  (`{text, read, nth, of}`) says which label was pressed, with a warning when it was read with other case or dashes.
+  Nothing is clicked when no label or several labels match:
+  - `TextNotFound`: `context.read` lists every label read, and `context.near` the ones that could be meant. Those are
+    never clicked. They are labels equal but for the OCR's look-alikes (o/0, l/1/i, a dash read as ー or ・), labels
+    with a Japanese access key (`ヘルプ(H)`, `開く(O)...`, also with the key letter or ellipsis misread), and labels
+    with one or two extra characters at one end (an icon read into the label). They stay unclicked because `Start`
+    and `Restart` differ the same way. Before refusing, the window is read a second time with stronger image
+    processing; a label only that read finds is listed first in `context.near` (`context.rereadMatched: true`), not
+    clicked. When the second read ran but could not be used, `context.rereadFailed` says why.
+  - `TextNotUnique`: `context.matches` lists the matches and `context.read` every label, to tell them apart by what
+    is around them; `nth` (1-based, top to bottom, then left to right) picks one.
+
+  Each listed label carries `text`, `clickAt` and `region`, and its `confidence` when there is one. When the read could
+  be saved, `context.captureId` names it and each label also has an `element` number, so the next call can be `mouse_click({captureId, element})`, chosen by its place or despite a garbled
+  text. Lists are cut at 50. `text` with `x`/`y`, `captureId`, `origin`, `scale`, `element` or `fixId`, and `nth`
+  without `text`, are refused as `InvalidArgs`.
+- **`mouse_click` and `mouse_drag` take a screenshot's `captureId` (the id, or its `screenshot://by-ref/` uri, in `captureId`).** `x`/`y`
+  are then pixels of that image, placed with the origin and scale saved with the capture, so the caller keeps no
+  origin that can go stale. For a window capture, the window is brought forward by its handle. If it moved since the capture, the point
+  moves with the window's top-left corner (with `homing:false` the offset is reported, not applied); a resize is
+  reported but does not rescale the point. The reply's `capture` says what happened (`windowMoved`,
+  `windowResized`, `corrected`). Refused before anything is clicked: `CaptureWindowGone`
+  (closed, or the handle now names another process), `CaptureWindowMinimized`, `CaptureNotFound` and
+  `CaptureHasNoOrigin`. `InvalidArgs` answers a pixel outside the image, `captureId` with `origin`/`scale`, and an
+  `hwnd` that is not the capture's window. A `windowTitle` naming another window, `elementName` and `elementId` are
+  not used, and `hints.warnings` says so. Before a click, the pixels around the point are compared with the window's
+  pixels now: `capture.atPoint` is `{changed, similarity}` (with a warning to take a new screenshot when `changed`),
+  or `{unread: <reason>}`; the click is made either way. The check is skipped with `verifyDelivery:false`, for a display
+  capture, and in `mouse_drag`.
+- **`mouse_click({captureId, element})` clicks a numbered mark by its number.** `screenshot(detail:'som')` now
+  returns a `captureId` for its annotated image, as a `mouse_click({text})` refusal does for its read; the number keeps naming that mark however a later read spells its
+  text. The window is followed as above, and the reply's `capture.element` names the mark. `element` without a
+  `captureId`, with `x`/`y`, or with a number the capture does not have is `InvalidArgs`.
+- **`wait_until` waits for a line in a file (`file_contains`) or for a process to end (`process_exited`).**
+  `file_contains` takes an absolute `target.path` and `target.pattern`, with optional `target.regex` (boolean) and
+  `target.fromOffset` (default: the file's end when the wait starts). It answers the first matching line written after
+  `fromOffset` as `{path, matchedLine, offset}`; pass `offset` as the next wait's `target.fromOffset` to go on. A file not there yet is
+  waited for; a replaced or truncated file is read again from its start. On timeout, `lastLook.why` is
+  `file_not_found`, `file_unreadable` or `no_match`. `process_exited` takes `target.pid`, or `target.windowTitle`
+  for the process owning that window, and also counts a pid Windows has given to a newer process as ended; there is
+  no exit code.
+- **`DESKTOP_TOUCH_OCR_LANG` sets the OCR language** (a language tag such as `en-US`, in the server's `env`) for
+  every OCR read whose call passes no `ocrLanguage`: `mouse_click({text})`, `desktop_discover`'s OCR lane, `desktop_act`'s reads
+  after an action, `screenshot`, and the terminal and scroll reads. When it is unset, all of them use the system
+  locale's language; `desktop_act`'s reads used Japanese whatever the locale before. When the value is not a language
+  tag, the locale's language is used. When Windows has no OCR pack for it, the first read uses a language Windows
+  picks, and later reads use the locale's. `mouse_click({text})`, `screenshot`, `desktop_discover`, `scroll(action:'read')`
+  and `terminal(action:'read')` say why (`ocr_language_config_ignored`, `ocr_language_fallback`); `desktop_act`'s reads do not.
+- **`screenshot`'s image replies carry their geometry as a JSON block.** Window, display, full-screen and
+  `mode:'background'` images come with one more text block, `{"capture": {...}}`, with the same values the reply's text gives:
+  `width`, `height`, `mimeType`, `captureId`, `uri`, `dotByDot`, `origin` and `scale`, plus `window`, `frameRect` and
+  `captureSource` for a window and `displayId` for a display.
+- **`desktop_state` with `includeDocument` adds `pageScroll` `{box, y, maxY}`** when `body` or an app shell scrolls
+  the page instead of the document. The `document` field's scroll position is unchanged, and still reads `y: 0, maxY: 0`
+  on such a page.
+
+### Changed — Windows
+- **`scroll(action:'smart')` answers `TargetOutOfView` when the target stays outside the window.** Its `context`
+  carries `scrolled`, now measured from what moved, besides `viewportPosition`, `pageRatio`, `ancestors`,
+  `occludedBy` and `warnings`. In view now means at least half of the target, or half the window for a target larger
+  than it, is shown on each axis, so a target taller than the window, scrolled to its start, is in view.
+- **`scroll(action:'smart')` clears a fixed or sticky band (a site's top bar, a cookie banner) over the target's top
+  or bottom edge** by scrolling the box that can move the target past it. `occludedBy` names the `side`, the band, the
+  `box`, `movedPx` and `stillCovered`; a band nothing can clear is reported, not worked around. A band at least half as tall as its box is
+  taken for part of the layout: it is neither cleared nor reported. A target that is not covered is no longer moved.
+- **`scroll(action:'smart')` refuses an `overflow:hidden` ancestor only when the target is out of its view.** It
+  refused any such ancestor, even with the target on screen (each story title on Hacker News). It now refuses with
+  `OverflowHiddenAncestor` only when none of the target can be shown in that box, in `body` as the page's scroll
+  box, or in a page locked by `html`/`body` `overflow:hidden` or `clip`. `context.box`, `boxKind` (`box`/`body`/
+  `page`) and `axis` say which, and the advice says what to do (close an open dialog first, use the page's own
+  control, or pass `expandHidden:true`).
+- **`pageRatio` is measured against the box that scrolls the page**, in `scroll(action:'smart')` and
+  `browser_overview`. On a page that `body` or an app shell scrolls, it gave the target's place in the window.
+- **`screenshot` refuses a minimized window with `WindowMinimized`**, with advice to restore it first. A terminal's
+  text is still read under `detail:'text'`. Picked by title, a shown window wins over a minimized one of the same
+  title.
+- **Foreground `keyboard(action:'press')` holds its keys 80 ms, as a person does.** A press went up after about
+  15 ms, and a game that reads key state once a frame missed about half of them. `holdMs` (0–1000) sets the hold;
+  `0` is the old timing. Background key presses are unchanged and warn when they cannot apply `holdMs`.
+- **Foreground `keyboard` press and type say what is known about delivery.** `hints.verifyDelivery` is always set:
+  `{status, reason}`. When the target kept the foreground, status is `focus_only`, with reason
+  `key_effect_not_observable` (press) or `typed_text_not_read_back` (type). Otherwise, and for `type` into a focused
+  control that takes no text, status is `unverifiable`, with reason `focus_moved_after_send`, `focus_not_tracked`,
+  `focus_not_checked` or `focus_takes_no_text`. Confirm a key in a game by its visible effect.
+- **`desktop_discover` falls back to OCR when UI Automation shows a window only as its title bar, or its title bar
+  and one blank surface** (a game, a canvas, a single image). Such windows were counted as readable, so discover listed only
+  the title bar and every `query` was `query_no_match`. `screenshot`'s `hints.uiaSparse` (and `ocrFallback:'auto'`)
+  follows the same rule.
+- **`desktop_discover`'s `query` finds OCR labels with `mouse_click({text})`'s folding, and more loosely.** A label OCR read with a
+  neighbour (`OK Cancel`) is also offered as `OK` and `Cancel`. On OCR labels, a query also matches with case, width,
+  spaces, dashes and the OCR's look-alikes ignored, and a Japanese label with its access key (`開く(O)...` for `開く`).
+  Labels equal to the query once case, width, spaces and dashes are set aside come first, then those with an access key, then look-alikes, then the rest.
+  A part of a label matches too, ranked last. UI Automation labels keep the substring rule.
+- **OCR reads windows at full size and places words on their ink.** `screenshot(detail:'ocr')`, the `detail:'text'`
+  OCR fallback, `scroll(action:'read')` and `terminal` read by OCR take the window at its own size, enlarged for the
+  display's dpi, instead of shrunk to 1280 px. Small text on a maximized window is read far better, at about 50 to
+  110 ms more per read (more on a 4K screen). Word positions now undo the OCR engine's own tilt
+  correction, which had moved them about 7 to 30 px off the text even when it was straight.
+- **OCR no longer joins words across rows.** Words are joined into labels within the lines the OCR engine
+  reports. Two rows of a paragraph had been read as one-character pairs from each row; they now read as their
+  sentences, and an icon stays apart from its label. Japanese menu items on one row (`ファイル(F)` · `編集(E)`) stay
+  separate. A Japanese label the engine splits into two lines on the same row is joined again. On such windows the
+  `detail:'som'` mark numbers change.
+- **OCR no longer lowers the confidence of product names and ids** (`AMD Ryzen 7 5700X`, `admin01`) for mixing
+  look-alike letters and digits; they keep their score and get no "Use dotByDot" suggestion.
+
+### Fixed — Windows
+- **`desktop_discover` with `view:"debug"` returns each entity's `rect`**, as its schema says; it needed
+  `debug: true` too.
+- **`screenshot(detail:'ocr', region)` cuts the region from the origin the reply reports** (the visible frame),
+  where it used the window rectangle, so a word within about 7 px of the region's edge was kept or dropped wrongly.
+- **OCR says when its positions may be off by the window border.** When a capture's visible frame cannot be placed,
+  `screenshot(detail:'ocr')` and the `detail:'text'` OCR fallback add a `hints.warnings` entry to read again before
+  clicking.
+- **A short, wide window keeps its origin when scaled down.** `screenshot` with `dotByDotMaxDimension` on such a
+  window (1900×61 at 768) said its frame had no screen origin.
+
+### Changed — all platforms
+- **A reply that is exactly one JSON text block also carries it as `structuredContent`.** Replies with an image,
+  prose or several blocks carry none, so their text still reaches the model.
+
+### Fixed — all platforms
+- **cross-spawn is updated to 7.1.2 and 6.0.10** for GHSA-ghv9-86vm-4v8m (command injection on Windows when
+  spawning batch files).
+
 ## [2.4.4] - 2026-11-28 — Clicks and fills in Chrome and Edge go where a person would, and say what is in front when they cannot
 
 `browser_click` and `desktop_act` on a Chrome or Edge page now press an element the way a person would: past its own
