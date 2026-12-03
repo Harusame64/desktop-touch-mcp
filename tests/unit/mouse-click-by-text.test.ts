@@ -135,6 +135,8 @@ beforeEach(() => {
   ] as never);
   vi.mocked(win32.getWindowRectByHwnd).mockReturnValue({ x: 0, y: 0, width: 1000, height: 700 });
   vi.mocked(win32.getWindowRenderState).mockReturnValue(null);
+  // Every window on this desktop, unless a cell says otherwise (clearAllMocks keeps a cell's implementation).
+  vi.mocked(uia.getVirtualDesktopStatus).mockImplementation(async (keys: string[]) => Object.fromEntries(keys.map((k) => [k, true])));
   mockSom.mockResolvedValue({ somImage: null, elements: RUFFLE(), preprocessScale: 2, resolvedWindowTitle: "Ruffle" });
 });
 
@@ -384,9 +386,9 @@ describe("internal #450: the window is refused before its labels are read", () =
     expect(mockClick).not.toHaveBeenCalled();
   });
 
-  it("a window named by hwnd is not compared by title (control: the caller named that one window)", async () => {
+  it("a window named by hwnd is not compared by title, even with windowTitle (control: the caller named that one window)", async () => {
     awayAndHere();
-    const r = reply(await mouseClickHandler({ ...CLICK, hwnd: "4242", text: "Quit" } as never));
+    const r = reply(await mouseClickHandler({ ...CLICK, hwnd: "4242", windowTitle: "Ruffle", text: "Quit" } as never));
     expect(r.code).toBe("WindowOnOtherDesktop");
     expect(r.context).toMatchObject({ hwnd: "4242", sameTitleOnScreen: false });
     expect(mockSom).not.toHaveBeenCalled();

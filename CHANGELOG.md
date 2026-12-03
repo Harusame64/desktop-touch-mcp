@@ -5,8 +5,7 @@
 ### Fixed — Windows
 - **`mouse_click({windowTitle, text})` on a window on another virtual desktop says whether one with that title is here.**
   The `WindowOnOtherDesktop` refusal answered `context.sameTitleOnScreen: false` even when a window with the same
-  title was on this desktop; it now answers `true`, as a click by `x`/`y` with that title does. A window named by
-  `hwnd` is not compared by title, as before.
+  title was on this desktop; it now answers `true`. A window named by `hwnd` is not compared by title, as before.
 
 ## [2.4.5] - 2026-12-02 — Click a native window's label by its text, or a screenshot's pixels by its captureId
 

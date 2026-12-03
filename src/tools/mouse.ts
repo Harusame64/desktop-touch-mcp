@@ -931,10 +931,11 @@ export const mouseClickHandler = async ({
       const win = resolvedWin ?? findOcrWindowsByTitle(windowTitle ?? "")[0];
       if (!win) return failWith(`WindowNotFound: no window for ${hwnd !== undefined ? `hwnd ${hwnd}` : JSON.stringify(windowTitle)}`, "mouse_click");
       // Forward (and restored) before it is read: a minimized window reads blank, and a restore can move it.
-      // A window found by a plain title is still named by it, so a refusal can say whether one with that title is here.
+      // A window found by a title (a top-level window or a dialog the resolver fell back to) is still named by it, so a
+      // refusal can say whether one with that title is here. Keyed on the caller's handle, as keyboard.ts does.
       const early = await applyHoming(0, 0, win.title, undefined, undefined, force, win.hwnd, {
         focusOnly: true,
-        searchedTitle: resolvedWin ? undefined : windowTitle,
+        searchedTitle: hwnd === undefined ? windowTitle : undefined,
       });
       if (early.offDesktop) return offDesktopFailure("mouse_click", early.offDesktop, { lensId });
       // Not brought forward: refused now, before an OCR read of a window that could not take the click.
