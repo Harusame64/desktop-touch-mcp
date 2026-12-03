@@ -136,7 +136,15 @@ async function applyHoming(
    * capture's own window rectangle (`_capture-space.ts`), so the title snapshot's offset would be added twice. A
    * display capture already shows windows where they are, so no cached offset applies to it either (codex on #1077).
    */
-  opts?: { focusOnly?: boolean },
+  opts?: {
+    focusOnly?: boolean;
+    /**
+     * internal #450 — the title the call searched by, when `pinnedHwnd` is only the window that search found (the
+     * text path pins it to read and click the same window). Without it a pinned call is a handle-only call, and a
+     * refusal for a window on another desktop said `sameTitleOnScreen: false` though one with that title was here.
+     */
+    searchedTitle?: string;
+  },
 ): Promise<HomingResult> {
   const notes: string[] = [];
 
@@ -200,7 +208,8 @@ async function applyHoming(
       const target = windows.find(isTarget);
       // internal #221: bringing a window on another virtual desktop forward switches the user's
       // desktop. Refused before anything is focused or corrected.
-      const away = target ? await offDesktopTarget(target, windows, pinnedHwnd === undefined ? windowTitle : undefined) : null;
+      const named = pinnedHwnd === undefined ? windowTitle : opts?.searchedTitle;
+      const away = target ? await offDesktopTarget(target, windows, named) : null;
       if (away) return { x, y, notes, offDesktop: away };
       if (target) {
         // Issue #202 P1-1 (Opus Round 1): default → 100ms wait → re-enum →
@@ -922,7 +931,12 @@ export const mouseClickHandler = async ({
       const win = resolvedWin ?? findOcrWindowsByTitle(windowTitle ?? "")[0];
       if (!win) return failWith(`WindowNotFound: no window for ${hwnd !== undefined ? `hwnd ${hwnd}` : JSON.stringify(windowTitle)}`, "mouse_click");
       // Forward (and restored) before it is read: a minimized window reads blank, and a restore can move it.
-      const early = await applyHoming(0, 0, win.title, undefined, undefined, force, win.hwnd, { focusOnly: true });
+      // A window found by a title (a top-level window or a dialog the resolver fell back to) is still named by it, so a
+      // refusal can say whether one with that title is here. Keyed on the caller's handle, as keyboard.ts does.
+      const early = await applyHoming(0, 0, win.title, undefined, undefined, force, win.hwnd, {
+        focusOnly: true,
+        searchedTitle: hwnd === undefined ? windowTitle : undefined,
+      });
       if (early.offDesktop) return offDesktopFailure("mouse_click", early.offDesktop, { lensId });
       // Not brought forward: refused now, before an OCR read of a window that could not take the click.
       if (early.notes.includes("ForceFocusRefused")) {

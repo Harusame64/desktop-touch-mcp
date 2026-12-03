@@ -102,6 +102,7 @@ import { matchText, foldLabel, foldConfusable, labelsOf } from "../../src/tools/
 import * as cursor from "../../src/engine/cursor.js";
 import * as nutjs from "../../src/engine/nutjs.js";
 import * as win32 from "../../src/engine/win32.js";
+import * as uia from "../../src/engine/uia-bridge.js";
 
 const mockMove = vi.mocked(cursor.moveCursorTo);
 const mockClick = vi.mocked(nutjs.mouse.click);
@@ -134,6 +135,8 @@ beforeEach(() => {
   ] as never);
   vi.mocked(win32.getWindowRectByHwnd).mockReturnValue({ x: 0, y: 0, width: 1000, height: 700 });
   vi.mocked(win32.getWindowRenderState).mockReturnValue(null);
+  // Every window on this desktop, unless a cell says otherwise (clearAllMocks keeps a cell's implementation).
+  vi.mocked(uia.getVirtualDesktopStatus).mockImplementation(async (keys: string[]) => Object.fromEntries(keys.map((k) => [k, true])));
   mockSom.mockResolvedValue({ somImage: null, elements: RUFFLE(), preprocessScale: 2, resolvedWindowTitle: "Ruffle" });
 });
 
@@ -358,6 +361,50 @@ describe("mouse_click({windowTitle, text})", () => {
     expect(reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: "Start", captureId: "abc" })).code).toBe("InvalidArgs");
     expect(reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", nth: 1, x: 1, y: 2 })).code).toBe("InvalidArgs");
     expect(reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", x: 1 })).code).toBe("InvalidArgs");
+    expect(mockSom).not.toHaveBeenCalled();
+    expect(mockClick).not.toHaveBeenCalled();
+  });
+});
+
+describe("internal #450: the window is refused before its labels are read", () => {
+  const ruffle = (hwnd: bigint, over: Record<string, unknown> = {}) => ({
+    hwnd, title: "Ruffle", isActive: false, zOrder: 0, isMinimized: false, isMaximized: false,
+    region: { x: 0, y: 0, width: 1000, height: 700 }, processName: "ruffle.exe", ...over,
+  });
+  /** 4242 is on another virtual desktop (cloaked); 5000, with the same title, is on this one. */
+  const awayAndHere = () => {
+    vi.mocked(win32.enumWindowsInZOrder).mockReturnValue([ruffle(4242n, { isCloaked: true }), ruffle(5000n, { isCloaked: false })] as never);
+    vi.mocked(uia.getVirtualDesktopStatus).mockImplementation(async (keys: string[]) => Object.fromEntries(keys.map((k) => [k, k !== "4242"])));
+  };
+
+  it("a plain title found on another desktop says a window with that title is here (sameTitleOnScreen)", async () => {
+    awayAndHere();
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: "Quit" }));
+    expect(r.code).toBe("WindowOnOtherDesktop");
+    expect(r.context).toMatchObject({ hwnd: "4242", sameTitleOnScreen: true });
+    expect(mockSom).not.toHaveBeenCalled();
+    expect(mockClick).not.toHaveBeenCalled();
+  });
+
+  it("a window named by hwnd is not compared by title, even with windowTitle (control: the caller named that one window)", async () => {
+    awayAndHere();
+    const r = reply(await mouseClickHandler({ ...CLICK, hwnd: "4242", windowTitle: "Ruffle", text: "Quit" } as never));
+    expect(r.code).toBe("WindowOnOtherDesktop");
+    expect(r.context).toMatchObject({ hwnd: "4242", sameTitleOnScreen: false });
+    expect(mockSom).not.toHaveBeenCalled();
+  });
+
+  it("a window that cannot be brought forward is refused as ForegroundRestricted, and nothing is read or clicked", async () => {
+    // Behind another window, and both the plain and the forced focus are refused: it never becomes active.
+    vi.mocked(win32.enumWindowsInZOrder).mockReturnValue([
+      { ...ruffle(9n), title: "Other", isActive: true, processName: "other.exe" },
+      ruffle(4242n),
+    ] as never);
+    const r = reply(await mouseClickHandler({ ...CLICK, windowTitle: "Ruffle", text: "Quit" }));
+    expect(vi.mocked(win32.restoreAndFocusWindow)).toHaveBeenCalledWith(4242n, { force: false });
+    expect(vi.mocked(win32.restoreAndFocusWindow)).toHaveBeenCalledWith(4242n, { force: true });
+    expect(r.code).toBe("ForegroundRestricted");
+    expect(r.context).toMatchObject({ windowTitle: "Ruffle", attemptedForce: false, autoEscalated: true });
     expect(mockSom).not.toHaveBeenCalled();
     expect(mockClick).not.toHaveBeenCalled();
   });
