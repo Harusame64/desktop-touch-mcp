@@ -6,6 +6,10 @@
 - **`mouse_click({windowTitle, text})` on a window on another virtual desktop says whether one with that title is here.**
   The `WindowOnOtherDesktop` refusal answered `context.sameTitleOnScreen: false` even when a window with the same
   title was on this desktop; it now answers `true`. A window named by `hwnd` is not compared by title, as before.
+- **`terminal(action:'run')` says when `DESKTOP_TOUCH_OCR_LANG` was not used.** When the output was read by OCR while
+  the setting was set but not in effect (not a language tag, or no OCR pack for it), `run` dropped the
+  `ocr_language_config_ignored` warning that `terminal(action:'read')` gives. It now passes it on in `hints.warnings`,
+  as it already did for `ocr_language_fallback`.
 
 ## [2.4.5] - 2026-12-02 — Click a native window's label by its text, or a screenshot's pixels by its captureId
 
