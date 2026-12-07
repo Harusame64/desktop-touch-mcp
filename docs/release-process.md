@@ -1026,13 +1026,15 @@ The dev-only `minimatch` overrides (GHSA-g3hv-75wg-m249, Dependabot alert #85,
 added 2026-11-09) are scoped to the two parents that pull it:
 `"eslint": { "minimatch": "^11.0.10" }` (which also covers `@eslint/config-array`
 under it) and `"@typescript-eslint/typescript-estree": { "minimatch": "^11.0.10" }`.
-The floor was raised to 11.0.10 on 2026-12-07 for GHSA-3924-r96c-gp9w (11.0.6
-through 11.0.9, Dependabot alert #103, #1122).
+The floor has been raised twice since: to 11.0.9 on 2026-12-02 for
+GHSA-cf2h-pxjq-68xw (11.0.0 through 11.0.6, Dependabot alert #102, #1111), and
+to 11.0.10 on 2026-12-07 for GHSA-3924-r96c-gp9w (11.0.6 through 11.0.9,
+Dependabot alert #103, #1122).
 They are nested rather than global, because minimatch 11 removed `makeRe`, `AST`
 and some options: a future tool that wants `minimatch@^3` or `^9` keeps its own
 major. **Remove both entries** when eslint and `@typescript-eslint/typescript-estree`
 declare a `minimatch` range whose floor is at or above the override's floor
-(their own `^11.0.5` / `^11.0.1` still admit 11.0.6–11.0.9). Check with
+(their own `^11.0.5` / `^11.0.1` still admit every version up to 11.0.9). Check with
 `npm ls minimatch --all` that no path resolves below 11.0.10.
 
 ### Other notes
