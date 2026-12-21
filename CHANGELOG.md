@@ -1,6 +1,24 @@
 # Changelog
 
-## [Unreleased]
+## [2.4.6] - 2026-12-21 — ws updated for two denial-of-service advisories
+
+### Security
+- **ws was updated from 8.23.0 to 8.23.4 for two high-severity denial-of-service advisories**
+  (GHSA-8862-65x6-997w, GHSA-25qv-j4h4-x525). ws carries the server's connection to Chrome and Edge, used by the
+  `browser_*` tools and by other tools when they read or act on a browser page (`desktop_discover` / `desktop_act`,
+  for example). Before 8.23.4, the other end of a connection could tie up the server's CPU or memory: with a
+  compressed message past the size limit, whose decompression was not stopped, or with many small chunks, which took
+  quadratic time to process. The server finds the browser only through a debugging port on this machine (127.0.0.1),
+  so the exposure was low, but every release since 0.4.0 ships an affected version.
+- **semver was updated from 5.7.2 to 5.7.3 for a medium-severity advisory** (GHSA-rfgr-cjwv-66j6, slow parsing of a
+  crafted version range). The 5.7 copy is used only by the clipboard library's process launcher, which passes it
+  fixed strings, so the exposure was low.
+
+### Changed
+- The image library sharp was updated from 0.35.5 to 0.35.6. It fixes memory leaks in some image operations and
+  improves ICC colour-profile handling.
+- The MCP SDK was updated from 1.32.2 to 1.32.3. Nothing the server offers changes with it; when a request breaks
+  the protocol, the SDK's error message is shorter and may not list every invalid item.
 
 ### Fixed — Windows
 - **`mouse_click({windowTitle, text})` on a window on another virtual desktop says whether one with that title is here.**
