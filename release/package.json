@@ -4,10 +4,10 @@
   "description": "The runtime dependencies the release zips ship (internal #348). Installed with npm ci by release.yml and scripts/build-release-macos.mjs.",
   "type": "module",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@nut-tree-fork/nut-js": "^4.2.6",
     "sharp": "^0.35.6",
-    "ws": "^8.23.2",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
   "overrides": {
