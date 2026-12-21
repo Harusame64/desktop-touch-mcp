@@ -445,6 +445,20 @@ Record every narrowing here so the exceptions stay visible:
     `BaselineMarkerLost` (output empty) although the command ran (its witness file was written); 2.4.5 does the same.
   - D3: WinForms setValue, Notepad type, Calculator invoke, 3/3 each.
   - No P1 or regression.
+  - Before the tag, Opus, codex and agy reviewed the release diff. Opus found that the CHANGELOG gave ws as
+    "from 8.23.2", the version in #1139, while 2.4.5 shipped 8.23.0, and that the sharp and semver updates were
+    missing. The entry was rewritten from the shipped-lock diff, and the checklist step above was added. agy found
+    two wording points (the libvips version, and that the #1115 runs were refused before reading). codex found
+    nothing. agy needs a read rule in its settings to run headless.
+  - Post-publish (tag v2.4.6 = c83f302c; npm latest 2.4.6; every release job green, Verify included):
+    - Both zips carry ws 8.23.4, @modelcontextprotocol/sdk 1.32.3, sharp 0.35.6 and the semver under `execa` at
+      5.7.3, with `SERVER_VERSION` 2.4.6.
+    - Windows (win2, real cache, cwd %TEMP%): `--help` installed v2.4.6 in 96 s and printed `v2.4.6`, exit 0.
+      initialize over npx stdio answered in 2.3 s with `desktop-touch 2.4.6` and 32 tools, and stdin EOF exited 0
+      in 42 ms. v2.4.3 was pruned (its `.trash-*` was swept at the next start); dev-local, v2.4.5 and v2.4.6 remain.
+    - macOS: not run for this release.
+    - MCP Registry: published 2.4.6 from win2 (`mcp-publisher` 1.8.41, GitHub device login by the user).
+      latest = 2.4.6, active.
 
 ### HTTP Transport Verification (Required)
 
