@@ -24,7 +24,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const PINS = [
+// With no arguments: the wire-schema pins. With test files as arguments: the same check for those files
+// (ci.yml's macOS job passes the shipped-text pins), so a renamed or deleted pin fails there as well.
+const named = process.argv.slice(2);
+const PINS = named.length > 0 ? named : [
   "tests/unit/the-wire-spelling-of-a-widened-field.test.ts",
   "tests/unit/flatten-union-schema.test.ts",
 ];
@@ -38,7 +41,7 @@ if (missing.length > 0) {
     "check:wire-pins: these pin files are named by the gate and are not on disk:\n" +
       missing.map((p) => `  - ${p}`).join("\n") +
       "\n\nIf a pin was deliberately renamed or removed, update the list in" +
-      "\nscripts/check-wire-pins.mjs in the same commit — and say why in the message.",
+      "\nscripts/check-wire-pins.mjs (or in the ci.yml step that passed these files) in the same commit — and say why in the message.",
   );
   process.exit(1);
 }

@@ -40,7 +40,9 @@ SUITE runs: the windows-latest unit step was removed in `4b1a5155` — what rema
 what they check — the shape of a JSON document built from zod at module scope — has no platform.
 They are NOT import-hermetic: the tools they import load nut-js, which dlopens libX11/libXtst, so
 that job installs those libs explicitly. Anything added to `check:wire-pins` inherits that, not a
-hermeticity it does not have. They are TWO FILES OUT OF 364. A green CI still
+hermeticity it does not have. The macOS job also runs a few files by name: the `mac-*` and
+`launcher-*` cells, the description caps, the release-lock check, and the pins on shipped
+descriptions, advice and the PowerShell element reads. The suite has over 550 files. A green CI still
 says nothing about the suite, and nothing about any cell that needs the native addon or Windows.
 
 **Always rebuild the Rust native addon first** if any file under `src/*.rs` or

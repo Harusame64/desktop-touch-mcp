@@ -166,12 +166,14 @@ describe("the PowerShell reads carry it, written the way the window's handle is"
     const script = await scriptsFor((b) => b.getUiElements("RFS-CELL"));
     expect(script.replace(/\r\n/g, "\n")).toMatch(handleRead(String.raw`\$el\.Current`));
     expect(script).toContain("if ($null -ne $elHwnd) { $elObj['nativeWindowHandle'] = $elHwnd }");
+    expect(script).toContain("$elObj['nativeWindowHandleRead'] = $elHwndRead");
   });
 
   it("on the children read, in the same form, so scope_element answers alike on either road", async () => {
     const script = await scriptsFor((b) => b.getElementChildren("RFS-CELL", "PANEL", undefined, undefined));
     expect(script.replace(/\r\n/g, "\n")).toMatch(handleRead(String.raw`\$c`));
     expect(script).toContain("if ($null -ne $elHwnd) { $item['nativeWindowHandle'] = $elHwnd }");
+    expect(script).toContain("$item['nativeWindowHandleRead'] = $elHwndRead");
   });
 });
 
