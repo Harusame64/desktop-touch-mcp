@@ -154,18 +154,26 @@ describe("the PowerShell reads carry it, written the way the window's handle is"
   // negative string, and 0xFFFFFFFF is Int32 -1 in PowerShell (the item-15 lesson). The reset comes
   // first in each element's turn: without it a windowless element would inherit the handle of the
   // element read before it.
-  const MASKED = String.raw`if \(\$eh -ne 0\) \{ \$elHwnd = \[string\]\[uint32\]\(\[int64\]\$eh -band \[uint32\]::MaxValue\) \}`;
+  // $elHwndRead (#667) keeps apart a handle, a zero and a read that threw, and it is reset to
+  // 'failed' in the same place for the same reason.
+  const handleRead = (source: string): RegExp => new RegExp(
+    String.raw`\$elHwnd = \$null\n(?:\s*#[^\n]*\n)*\s*\$elHwndRead = 'failed'\s+try \{\s+\$eh = ${source}\.NativeWindowHandle\s+` +
+    String.raw`if \(\$eh -ne 0\) \{ \$elHwnd = \[string\]\[uint32\]\(\[int64\]\$eh -band \[uint32\]::MaxValue\); \$elHwndRead = 'value' \}\s+` +
+    String.raw`else \{ \$elHwndRead = 'zero' \}\s+\} catch \{\}`,
+  );
 
   it("on the element read: resets per element, masks unsigned, drops zero, adds only when there is one", async () => {
     const script = await scriptsFor((b) => b.getUiElements("RFS-CELL"));
-    expect(script).toMatch(new RegExp(String.raw`\$elHwnd = \$null\s+try \{\s+\$eh = \$el\.Current\.NativeWindowHandle\s+` + MASKED));
+    expect(script.replace(/\r\n/g, "\n")).toMatch(handleRead(String.raw`\$el\.Current`));
     expect(script).toContain("if ($null -ne $elHwnd) { $elObj['nativeWindowHandle'] = $elHwnd }");
+    expect(script).toContain("$elObj['nativeWindowHandleRead'] = $elHwndRead");
   });
 
   it("on the children read, in the same form, so scope_element answers alike on either road", async () => {
     const script = await scriptsFor((b) => b.getElementChildren("RFS-CELL", "PANEL", undefined, undefined));
-    expect(script).toMatch(new RegExp(String.raw`\$elHwnd = \$null\s+try \{\s+\$eh = \$c\.NativeWindowHandle\s+` + MASKED));
+    expect(script.replace(/\r\n/g, "\n")).toMatch(handleRead(String.raw`\$c`));
     expect(script).toContain("if ($null -ne $elHwnd) { $item['nativeWindowHandle'] = $elHwnd }");
+    expect(script).toContain("$item['nativeWindowHandleRead'] = $elHwndRead");
   });
 });
 

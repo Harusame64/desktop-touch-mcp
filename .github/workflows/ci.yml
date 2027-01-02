@@ -219,6 +219,7 @@ jobs:
       #     `npm run test:capture`. Audit doc and known-issues track this.
       #     NARROWED 2026-09-15 (#662): two hermetic FILES — not the suite — run in the
       #     separate `wire-schema-pins` job. Two out of 364, and none of them here.
+      #     Since then the macOS job runs a few more files; the suite still runs in no job.
       #
       # IMPORTANT for local runs: rebuild the Rust addon (`npm run build:rs:debug`)
       # before `npm run test:capture` if any src/*.rs or Cargo.toml changed since
@@ -271,6 +272,16 @@ jobs:
       # that already runs vitest will do; this is the one that does.
       - name: Tool description caps (all tools, read from source)
         run: npx vitest run --project=unit tests/unit/tool-descriptions.test.ts
+
+      # These three pin shipped text and scripts and ran in no CI job, so they sat red on main after
+      # the product moved, one of them from 2026-09-16 (#667) until 2027-01-02. They need no Windows. When one goes red on a
+      # deliberate change, read the new text, then update the pin in the same PR.
+      - name: Pins on shipped descriptions, advice and the PowerShell element reads
+        run: >-
+          node scripts/check-wire-pins.mjs
+          tests/unit/adr-036-desktop-state-value-absent.test.ts
+          tests/unit/adr-036-discover-records-each-controls-own-handle.test.ts
+          tests/unit/advice-names-the-tool-this-server-registered.test.ts
 
       # internal #348: the release zips ship release/package-lock.json; it must pin what the root runs.
       - name: Release lock matches the root lock
