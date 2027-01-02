@@ -56,3 +56,30 @@ describe("release/package-lock.json", () => {
     }
   });
 });
+
+describe("package.json's nested overrides", () => {
+  // npm can leave one copy behind when two nested entries name the same package: `npm install` and
+  // `npm ci` both exit 0 on that lock (PR #1146). docs/release-process.md has the way to move them all.
+  const floors = Object.entries(rootPkg.overrides as Record<string, unknown>).flatMap(([parent, v]) =>
+    typeof v === "object" && v !== null
+      ? Object.entries(v as Record<string, string>).map(([name, range]) => ({ parent, name, range }))
+      : [],
+  );
+  const parse = (v: string) => v.split(".").map(Number);
+
+  it.each(floors)("no locked $name is below the floor set under $parent ($range)", ({ name, range }) => {
+    expect(range, "this check reads caret ranges only").toMatch(/^\^\d+\.\d+\.\d+$/);
+    const [major, minor, patch] = parse(range.slice(1));
+    const copies = Object.entries(rootLock.packages as Record<string, { version: string }>).filter(
+      ([k, v]) => k.endsWith(`node_modules/${name}`) && parse(v.version)[0] === major,
+    );
+    expect(copies.length).toBeGreaterThan(0);
+    const below = copies
+      .filter(([, v]) => {
+        const [, mi, pa] = parse(v.version);
+        return mi < minor || (mi === minor && pa < patch);
+      })
+      .map(([k, v]) => `${k}: ${v.version}`);
+    expect(below).toEqual([]);
+  });
+});
