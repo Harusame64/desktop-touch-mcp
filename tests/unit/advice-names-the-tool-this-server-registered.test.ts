@@ -538,6 +538,12 @@ describe("ADR-036 B2c — advice names the tool this server registered", () => {
         "the line pointing to method:'background' for a key combo now says a combo with Ctrl/Shift/Alt cannot be sent there (v2.0.0 dogfood: a posted ctrl+a typed \"a\")",
       BackgroundNotApplicableToSequence:
         "the line suggesting separate background presses now says only keys without Ctrl/Shift/Alt can be pressed in the background (same finding)",
+      KeyLockerHandshakeRejected:
+        "internal #277, #806: a restart does not fix a helper of another protocol version, so the line sends that case to a reinstall and keeps the restart for the rest",
+      ScrollNotDelivered:
+        "internal #403, #980: the last line sent Chrome/Edge tabs to smart because the CDP wheel went to the page's centre; it goes to the element under (x,y) now, so smart / to_element are offered for a part that cannot scroll further",
+      VbaMacroExecutionFailed:
+        "#910: two lines added in front, for a macro that raised a runtime error and for a run that was ended at its timeout; the lines about a refused macro are unchanged",
       AimOccluded:
         "the first and fourth lines said the OS hit test cannot be asked and click-through overlays are refused too; the addon asks WindowFromPoint where it can, and only a build that cannot falls back to the window list (AB 2026-09-24: presses went through click-through overlays)",
     };

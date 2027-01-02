@@ -272,6 +272,16 @@ jobs:
       - name: Tool description caps (all tools, read from source)
         run: npx vitest run --project=unit tests/unit/tool-descriptions.test.ts
 
+      # These three pin shipped text and scripts and ran in no CI job, so they sat red on main for
+      # weeks after the product moved (found 2027-01-02). They need no Windows. When one goes red on a
+      # deliberate change, read the new text, then update the pin in the same PR.
+      - name: Pins on shipped descriptions, advice and the PowerShell element reads
+        run: >-
+          npx vitest run --project=unit
+          tests/unit/adr-036-desktop-state-value-absent.test.ts
+          tests/unit/adr-036-discover-records-each-controls-own-handle.test.ts
+          tests/unit/advice-names-the-tool-this-server-registered.test.ts
+
       # internal #348: the release zips ship release/package-lock.json; it must pin what the root runs.
       - name: Release lock matches the root lock
         run: npx vitest run --project=unit tests/unit/release-lock-matches-the-root.test.ts
