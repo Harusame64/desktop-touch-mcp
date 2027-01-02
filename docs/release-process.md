@@ -1076,18 +1076,29 @@ via `vitest` → `vite`) never enter the zip and are unaffected by this gap.
 
 The dev-only `minimatch` overrides (GHSA-g3hv-75wg-m249, Dependabot alert #85,
 added 2026-11-09) are scoped to the two parents that pull it:
-`"eslint": { "minimatch": "^11.0.10" }` (which also covers `@eslint/config-array`
-under it) and `"@typescript-eslint/typescript-estree": { "minimatch": "^11.0.10" }`.
-The floor has been raised twice since: to 11.0.9 on 2026-12-02 for
-GHSA-cf2h-pxjq-68xw (11.0.0 through 11.0.6, Dependabot alert #102, #1111), and
+`"eslint": { "minimatch": "^11.0.25" }` (which also covers `@eslint/config-array`
+under it) and `"@typescript-eslint/typescript-estree": { "minimatch": "^11.0.25" }`.
+The floor has been raised three times since: to 11.0.9 on 2026-12-02 for
+GHSA-cf2h-pxjq-68xw (11.0.0 through 11.0.6, Dependabot alert #102, #1111),
 to 11.0.10 on 2026-12-07 for GHSA-3924-r96c-gp9w (11.0.6 through 11.0.9,
-Dependabot alert #103, #1122).
+Dependabot alert #103, #1122), and to 11.0.25 on 2027-01-02 for
+GHSA-p9q2-3w37-w9wr, GHSA-2mvf-44v5-7m6v and GHSA-49wm-jrhm-7jr8 (11.0.0 through
+11.0.24 between them, Dependabot alerts #108, #109 and #110).
+Dependabot cannot raise this floor itself: its security job runs `npm update`,
+which leaves the locked version alone while it satisfies the override, and the job
+fails with `NpmNoChangeError`. Raise it by hand, then `npm install --package-lock-only`.
 They are nested rather than global, because minimatch 11 removed `makeRe`, `AST`
 and some options: a future tool that wants `minimatch@^3` or `^9` keeps its own
 major. **Remove both entries** when eslint and `@typescript-eslint/typescript-estree`
 declare a `minimatch` range whose floor is at or above the override's floor
-(their own `^11.0.5` / `^11.0.1` still admit every version up to 11.0.9). Check with
-`npm ls minimatch --all` that no path resolves below 11.0.10.
+(their own `^11.0.5` / `^11.0.1` still admit affected versions). Check with
+`npm ls minimatch --all` that no path resolves below 11.0.25.
+
+There is no `js-yaml` override (removed 2027-01-02). It pinned `^4.3.2` while the
+root also lists `js-yaml` directly, so every weekly Dependabot run that tried
+js-yaml 5 failed with `EOVERRIDE`, and it forced 4.x on `@napi-rs/cli`, which
+declares `^5.5.0`. The direct `js-yaml` devDependency is the floor for
+our own use: `^4.3.3`, for GHSA-2xrw-5p2q-h55j (4.0.0 through 4.3.2).
 
 ### Other notes
 
