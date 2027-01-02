@@ -1083,10 +1083,15 @@ GHSA-cf2h-pxjq-68xw (11.0.0 through 11.0.6, Dependabot alert #102, #1111),
 to 11.0.10 on 2026-12-07 for GHSA-3924-r96c-gp9w (11.0.6 through 11.0.9,
 Dependabot alert #103, #1122), and to 11.0.25 on 2027-01-02 for
 GHSA-p9q2-3w37-w9wr, GHSA-2mvf-44v5-7m6v and GHSA-49wm-jrhm-7jr8 (11.0.0 through
-11.0.24 between them, Dependabot alerts #108, #109 and #110).
-Dependabot cannot raise this floor itself: its security job runs `npm update`,
-which leaves the locked version alone while it satisfies the override, and the job
-fails with `NpmNoChangeError`. Raise it by hand, then `npm install --package-lock-only`.
+11.0.24 between them, Dependabot alerts #108, #109 and #110; it also covers the
+auto-dismissed #111 and #113).
+**Do not rely on Dependabot to move `minimatch`.** With both nested entries present,
+its `npm update minimatch` does not move every copy (measured 2027-01-02, npm 11.19.0;
+with only one of the two entries, or one top-level entry, it does). From one shared
+copy nothing moved and the job failed with `NpmNoChangeError`; from three nested
+copies, the one under `typescript-estree` stayed behind, so a Dependabot PR can look
+complete and leave an affected copy. Raise both floors by hand, run
+`npm install --package-lock-only`, and check every path. No CI check guards these floors.
 They are nested rather than global, because minimatch 11 removed `makeRe`, `AST`
 and some options: a future tool that wants `minimatch@^3` or `^9` keeps its own
 major. **Remove both entries** when eslint and `@typescript-eslint/typescript-estree`
@@ -1098,7 +1103,7 @@ There is no `js-yaml` override (removed 2027-01-02). It pinned `^4.3.2` while th
 root also lists `js-yaml` directly, so every weekly Dependabot run that tried
 js-yaml 5 failed with `EOVERRIDE`, and it forced 4.x on `@napi-rs/cli`, which
 declares `^5.5.0`. The direct `js-yaml` devDependency is the floor for
-our own use: `^4.3.3`, for GHSA-2xrw-5p2q-h55j (4.0.0 through 4.3.2).
+our own use: `^4.3.3`, for GHSA-2xrw-5p2q-h55j (in 4.x, 4.0.0 through 4.3.2).
 
 ### Other notes
 
